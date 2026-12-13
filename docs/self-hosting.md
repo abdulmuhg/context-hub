@@ -109,6 +109,7 @@ hub-admin redigest <project>
 hub-admin redigest --failed [<project>]   # only the failed ones, e.g. after topping up API credit
 hub-admin rebuild-state <project>
 hub-admin backup <file>
+hub-admin check-backup <file>         # opens a backup copy; exit 1 if it cannot be restored
 ```
 
 Run them as `docker compose exec context-hub hub-admin <command>`.
@@ -116,11 +117,14 @@ Run them as `docker compose exec context-hub hub-admin <command>`.
 ## Backups
 
 Copying the SQLite file while the server runs is not safe. Use
-`hub-admin backup <file>`, which takes a consistent copy. The reference
-setup runs a nightly script that does that, keeps 14 days locally, uploads to
-S3-compatible storage (one bucket, or two with different providers), and
-writes the status file the dashboard reads. Mount only that status folder
-into the container, read-only.
+`hub-admin backup <file>`, which takes a consistent copy, and
+`hub-admin check-backup <file>` to prove a copy opens. The reference setup
+(`deploy/`) runs a nightly script that does both, keeps 14 days locally,
+uploads to S3-compatible storage (one bucket, or two with different providers),
+and writes the status file the dashboard reads. Mount only that status folder
+into the container, read-only. `deploy/restore.sh` checks, fetches and restores
+backups, and `deploy/pull-backup.sh` keeps a copy on your own computer; see
+[deploy/README.md](../deploy/README.md).
 
 ## Operate
 
