@@ -1,6 +1,7 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { runAdmin, type AdminIo } from '../src/admin.js';
 import { recordUsage } from '../src/usage.js';
@@ -70,6 +71,61 @@ describe('hub-admin backup', () => {
 
   it('needs a file name', async () => {
     expect(await runAdmin(['backup'], io)).toBe(1);
+  });
+});
+
+describe('hub-admin check-backup', () => {
+  async function backupWithOneSession(): Promise<string> {
+    upsertSession(io.db, makeSession(), NOW.toISOString());
+    const target = join(mkdtempSync(join(tmpdir(), 'hub-check-')), 'copy.sqlite');
+    expect(await runAdmin(['backup', target], io)).toBe(0);
+    out = [];
+    return target;
+  }
+
+  it('passes a fresh backup and reports what it holds', async () => {
+    const target = await backupWithOneSession();
+    expect(await runAdmin(['check-backup', target], io)).toBe(0);
+    expect(out.join('\n')).toMatch(/restorable: integrity ok, schema \d+, 1 projects, 1 sessions/);
+  });
+
+  it('leaves the backup file exactly as it was', async () => {
+    const target = await backupWithOneSession();
+    const before = readFileSync(target);
+    await runAdmin(['check-backup', target], io);
+    expect(readFileSync(target).equals(before)).toBe(true);
+  });
+
+  it('fails a file that is not a database', async () => {
+    const target = join(mkdtempSync(join(tmpdir(), 'hub-check-')), 'junk.sqlite');
+    writeFileSync(target, 'SQLite format 3\0 but nothing after the header');
+    expect(await runAdmin(['check-backup', target], io)).toBe(1);
+    expect(err.join('\n')).toMatch(/cannot be restored/);
+  });
+
+  it('fails a damaged backup', async () => {
+    const target = await backupWithOneSession();
+    const bytes = readFileSync(target);
+    // Overwrite every page after the first, keeping the header that a quick check would accept.
+    const pageSize = bytes.readUInt16BE(16);
+    bytes.fill(0xab, pageSize);
+    writeFileSync(target, bytes);
+    expect(await runAdmin(['check-backup', target], io)).toBe(1);
+    expect(err.join('\n')).toMatch(/cannot be restored/);
+  });
+
+  it('fails a SQLite file that is not a hub database', async () => {
+    const target = join(mkdtempSync(join(tmpdir(), 'hub-check-')), 'other.sqlite');
+    const other = new Database(target);
+    other.exec('CREATE TABLE t (x INTEGER)');
+    other.close();
+    expect(await runAdmin(['check-backup', target], io)).toBe(1);
+    expect(err.join('\n')).toMatch(/not a context-hub database/);
+  });
+
+  it('fails a missing file and needs a file name', async () => {
+    expect(await runAdmin(['check-backup', join(tmpdir(), 'no-such-hub-backup.sqlite')], io)).toBe(1);
+    expect(await runAdmin(['check-backup'], io)).toBe(1);
   });
 });
 

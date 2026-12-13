@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { checkBackup } from './backup-check.js';
 import type { Db } from './db.js';
 import { digestCounts, getProjectState, markDigestPending, markStateDirty } from './digest-store.js';
 import { installLines } from './client-dist.js';
@@ -30,6 +31,7 @@ const USAGE = `Usage: hub-admin <command>
   oauth list                                             list Claude app sign-ins
   oauth revoke <id>                                      revoke a Claude app sign-in
   backup <file>                                          write a consistent copy of the database
+  check-backup <file>                                    check that a backup copy can be restored (exit 1 if not)
   redigest <project> | redigest --session <source>:<id>  queue digests again
   redigest --failed [<project>]                          queue again only the digests that failed
   rebuild-state <project>                                rebuild a project's state page from all digests
@@ -155,6 +157,14 @@ async function dispatch(argv: string[], io: AdminIo): Promise<number> {
     if (!sub) throw new Fail('Give the file to write, for example: hub-admin backup /data/backup.sqlite');
     await io.db.backup(sub);
     io.out(`Backup written to ${sub}`);
+    return 0;
+  }
+
+  if (command === 'check-backup') {
+    if (!sub) throw new Fail('Give the backup file to check, for example: hub-admin check-backup /tmp/hub-backup.sqlite');
+    const r = checkBackup(sub);
+    if (!r.ok) throw new Fail(`Backup ${sub} cannot be restored: ${r.problem}`);
+    io.out(`Backup ${sub} is restorable: integrity ok, schema ${r.schemaVersion}, ${r.projects} projects, ${r.sessions} sessions`);
     return 0;
   }
 

@@ -102,6 +102,10 @@ trap write_status EXIT
 
 "${COMPOSE[@]}" exec -T context-hub rm -f "${INSIDE}"
 "${COMPOSE[@]}" exec -T context-hub node /app/dist/admin-bin.js backup "${INSIDE}"
+# Opens the copy the way a restore would (SQLite's integrity check, schema,
+# core tables). A copy that fails here is never shipped as a backup.
+"${COMPOSE[@]}" exec -T context-hub node /app/dist/admin-bin.js check-backup "${INSIDE}"
+CHECKED_SHA="$("${COMPOSE[@]}" exec -T context-hub sha256sum "${INSIDE}" | cut -d' ' -f1)"
 "${COMPOSE[@]}" exec -T context-hub cat "${INSIDE}" | gzip -9 > "${DUMP}"
 "${COMPOSE[@]}" exec -T context-hub rm -f "${INSIDE}"
 
@@ -116,9 +120,10 @@ if ! gzip -t "${DUMP}"; then
   echo "FATAL: backup ${DUMP} is not a valid gzip file" >&2
   exit 1
 fi
-# Every SQLite file starts with this 15-byte header.
-if [ "$(gunzip -c "${DUMP}" | head -c 15)" != "SQLite format 3" ]; then
-  echo "FATAL: backup ${DUMP} is not a SQLite database" >&2
+# The file on disk must hold exactly the bytes that passed check-backup above.
+if [ "$(gunzip -c "${DUMP}" | sha256sum | cut -d' ' -f1)" != "${CHECKED_SHA}" ]; then
+  echo "FATAL: backup ${DUMP} does not match the copy that was checked" >&2
+  rm -f "${DUMP}"
   exit 1
 fi
 
