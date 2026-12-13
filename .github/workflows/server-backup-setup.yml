@@ -1,0 +1,76 @@
+name: Server backup setup
+
+# One-off, started by hand: applies vps-stack PR 38 on the server without a
+# computer. It pulls /opt/stack, runs one checked backup, proves the newest
+# off-site copy restores, and adds the weekly restore check to cron. Safe to run
+# again: the cron line is only added once.
+#
+# It lives here, not in vps-stack, because this repo already holds the deploy
+# SSH secrets. This repo is public, so its logs are too: the step prints only
+# the scripts' result lines and hides addresses and bucket names on failure.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    if: github.repository == 'abdulmuhg/context-hub'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Apply the backup change on the server
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            "$SSH_USER@$SSH_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          # Runs one step with its output in $log. Prints the result lines on
+          # success; on failure prints the last lines with URLs and bucket
+          # names replaced, then stops.
+          step() {
+            local name="$1"
+            shift
+            echo "== ${name}"
+            if "$@" > "$log" 2>&1; then
+              grep -E 'restorable|^OK:|^fetched|^wrote|^Updating|^Already up to date|^Fast-forward|uploaded' "$log" |
+                sed -E 's#[a-z0-9]+://[^ ]+#<url>#g' || true
+              echo "passed"
+            else
+              tail -n 20 "$log" | sed -E 's#[a-z0-9]+://[^ ]+#<url>#g'
+              echo "FAILED: ${name}"
+              exit 1
+            fi
+          }
+
+          cd /opt/stack
+          step "Pull vps-stack" git pull --ff-only
+          if [ ! -x scripts/restore-context-hub.sh ]; then
+            echo "FAILED: scripts/restore-context-hub.sh is missing; merge vps-stack PR 38 first"
+            exit 1
+          fi
+          step "Take one checked backup" /opt/stack/scripts/backup-context-hub.sh
+          step "Prove the newest R2 copy restores" /opt/stack/scripts/restore-context-hub.sh fetch primary
+
+          echo "== Weekly restore check in cron"
+          line='0 5 * * 0 /opt/stack/scripts/restore-context-hub.sh fetch primary >> /opt/stack/backups/restore-check.log 2>&1'
+          if crontab -l 2>/dev/null | grep -qF 'restore-context-hub.sh fetch primary'; then
+            echo "already there"
+          else
+            (crontab -l 2>/dev/null; echo "$line") | crontab -
+            echo "added"
+          fi
+          crontab -l | grep -F 'context-hub' | sed -E 's#[a-z0-9]+://[^ ]+#<url>#g'
+          echo "All done."
+          REMOTE
