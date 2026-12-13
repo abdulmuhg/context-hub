@@ -99,7 +99,7 @@ cmd_fetch() {
   [ -n "${!bucket_var:-}" ] || die "${bucket_var} is not set in ${STACK_DIR}/.env.backup"
   local bucket="${!bucket_var}"
 
-  chmod 777 "${WORK}"
+  chmod 700 "${WORK}"
   # Names carry a UTC timestamp, so the last one in name order is the newest.
   local listing newest
   # The CLI also fails on an empty folder, so both cases get one message.
