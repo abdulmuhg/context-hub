@@ -206,6 +206,16 @@ function feedList(rows: ActivityRow[]): string {
   return `<ol class="feed" data-feed>${out}</ol>`;
 }
 
+/** How many recently active projects the project filter lists first. */
+const RECENT_PROJECTS = 5;
+
+/** What tells two projects of the same name apart: the owner in the key, or "local" for a folder-only project. */
+function projectHint(key: string): string {
+  if (key.startsWith('local:')) return 'local';
+  const parts = key.split('/');
+  return parts.length > 1 ? parts[parts.length - 2]! : key;
+}
+
 /** The chips and the project picker above a feed. `base` is the page they point at. */
 function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string[]): string {
   const href = (direction: Direction | null): string => {
@@ -218,16 +228,32 @@ function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string
   const chips = ([[null, 'All'], ['in', 'Saved'], ['out', 'Read']] as const)
     .map(([d, label]) => `<a href="${escapeHtml(href(d))}"${d === q.direction ? ' aria-current="page"' : ''}>${label}</a>`)
     .join('');
+  const option = (k: string): string => {
+    const hint = sameName.has(projectName(k)) ? projectHint(k) : '';
+    return (
+      `<option value="${escapeHtml(k)}"${hint === '' ? '' : ` data-hint="${escapeHtml(hint)}"`}${k === q.project ? ' selected' : ''}>` +
+      `${escapeHtml(projectName(k))}${hint === '' ? '' : ` (${escapeHtml(hint)})`}</option>`
+    );
+  };
+  const group = (label: string, keys: string[]): string =>
+    keys.length === 0 ? '' : `<optgroup label="${label}">${keys.map(option).join('')}</optgroup>`;
+  const named = new Map<string, number>();
+  for (const k of projects) named.set(projectName(k), (named.get(projectName(k)) ?? 0) + 1);
+  const sameName = new Set([...named].filter(([, n]) => n > 1).map(([name]) => name));
+  const scratch = projects.filter((k) => projectName(k).startsWith('scratch-'));
+  const kept = projects.filter((k) => !projectName(k).startsWith('scratch-'));
+  const recent = kept.slice(0, RECENT_PROJECTS);
+  const rest = kept.slice(RECENT_PROJECTS).sort((a, b) => projectName(a).localeCompare(projectName(b)));
   const options =
     `<option value="">Any project</option>` +
-    projects
-      .map((k) => `<option value="${escapeHtml(k)}"${k === q.project ? ' selected' : ''}>${escapeHtml(projectName(k))}</option>`)
-      .join('');
+    group('Recent', recent) +
+    group('All projects', rest) +
+    group('Scratch', scratch);
   return (
     `<div class="feed-filters"><nav class="chips" aria-label="Filter by direction">${chips}</nav>` +
     `<form method="get" action="${base}" class="project-pick" data-autosubmit>` +
     (q.direction === null ? '' : `<input type="hidden" name="direction" value="${q.direction}">`) +
-    `<label class="sr" for="feed-project">Project</label><select id="feed-project" name="project">${options}</select>` +
+    `<label class="sr" for="feed-project">Project</label><select id="feed-project" name="project" data-picker>${options}</select>` +
     `<button type="submit" class="nojs">Show</button></form></div>`
   );
 }

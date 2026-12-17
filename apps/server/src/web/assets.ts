@@ -263,6 +263,41 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .chips a[aria-current="page"] { color: var(--ink); background: var(--chip); }
 .project-pick { display: flex; gap: 6px; margin: 0; }
 .project-pick select { min-height: 32px; max-width: 220px; }
+/* The project picker: a button that opens a searchable list in the dashboard's own style. */
+.picker { position: relative; }
+.picker-native { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; opacity: 0; pointer-events: none; }
+.picker-button { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: 220px; padding: 0 10px 0 12px; }
+.picker-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-button::after { content: "\\25be"; color: var(--muted); font-size: 11px; }
+.picker.open .picker-button { border-color: var(--muted); }
+.picker-pop {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  padding: 8px;
+  box-sizing: border-box;
+}
+.picker-search { width: 100%; box-sizing: border-box; min-height: 34px; margin-bottom: 6px; }
+.picker-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.picker-group { padding: 8px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.picker-more { all: unset; cursor: pointer; font: inherit; color: var(--muted); }
+.picker-more:not(:disabled)::after { content: " \\25b8"; }
+.picker-more:hover:not(:disabled), .picker-more:focus-visible { color: var(--ink); }
+.picker-option { display: flex; align-items: baseline; gap: 8px; padding: 7px 8px; border-radius: var(--radius-sm); cursor: pointer; }
+.picker-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-hint { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.picker-option.active, .picker-option:hover { background: var(--chip); }
+.picker-option[aria-selected="true"] { font-weight: 600; }
+.picker-option[aria-selected="true"]::after { content: "\\2713"; margin-left: auto; padding-left: 8px; }
+.picker-option[aria-selected="true"] .picker-hint { margin-left: 0; }
+.picker-none { margin: 6px 8px; color: var(--muted); }
 .feed { list-style: none; padding: 0; margin: 0; }
 .feed li + li { margin-top: 0; }
 .feed-day {
@@ -382,6 +417,23 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
 .signin input[type="text"] { font-family: var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; min-height: 40px; }
 .signin [role="alert"] { color: var(--danger); }
 
+/* The sidebar's collapse button, on wide screens with scripting only. Collapsed, the sidebar keeps
+   just the icons, as it does on narrower screens. */
+.sidebar-toggle { display: none; }
+.sidebar-toggle svg { transition: transform 0.15s ease; }
+@media (min-width: 1024px) {
+  html.js .sidebar-toggle { display: inline-flex; }
+  :root[data-sidebar="collapsed"] .sidebar-toggle svg { transform: scaleX(-1); }
+  :root[data-sidebar="collapsed"] .shell { grid-template-columns: 64px minmax(0, 1fr); }
+  :root[data-sidebar="collapsed"] .sidebar { padding: 16px 10px; align-items: center; }
+  :root[data-sidebar="collapsed"] .brand { padding: 0; }
+  :root[data-sidebar="collapsed"] .nav a { justify-content: center; padding: 0; width: 40px; height: 40px; }
+  :root[data-sidebar="collapsed"] .brand-name,
+  :root[data-sidebar="collapsed"] .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  :root[data-sidebar="collapsed"] .sidebar-foot { flex-direction: column; }
+  :root[data-sidebar="collapsed"] .sign-out { width: 36px; padding: 0; justify-content: center; }
+}
+
 /* Narrow screens: the side panel drops under the feed, problems first. */
 @media (max-width: 1023px) {
   .shell { grid-template-columns: 64px minmax(0, 1fr); }
@@ -445,7 +497,8 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
   .feed-time { grid-area: time; }
   .feed-project { grid-area: meta; font-size: 12.5px; color: var(--muted); }
   .feed-by { display: none; }
-  .project-pick select { max-width: 150px; }
+  .project-pick select, .picker-button { max-width: 150px; }
+  .picker-pop { right: auto; left: 0; }
   .toolbar input { min-width: 0; width: 100%; }
   /* Tables turn into one block per row, each cell labelled. */
   table.projects thead, table.computers thead { display: none; }
@@ -466,6 +519,9 @@ const JS = `(function () {
   'use strict';
   var root = document.documentElement;
   root.classList.add('js');
+  try {
+    if (localStorage.getItem('hub-sidebar') === 'collapsed') root.setAttribute('data-sidebar', 'collapsed');
+  } catch (e) { /* storage blocked: the sidebar stays open */ }
 
   // Theme: the stored choice wins; without one the page follows prefers-color-scheme through CSS.
   try {
@@ -571,6 +627,176 @@ const JS = `(function () {
     }
   }
 
+  // Turns a select marked data-picker into a searchable list in the dashboard's own style. The
+  // select stays in the form, hidden, so the value still goes with it; scratch projects wait
+  // behind their group's heading until it is opened or a search matches them.
+  function picker(select) {
+    var wrap = document.createElement('div');
+    wrap.className = 'picker';
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'picker-button';
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-expanded', 'false');
+    var buttonText = document.createElement('span');
+    button.appendChild(buttonText);
+    var pop = document.createElement('div');
+    pop.className = 'picker-pop';
+    pop.hidden = true;
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'picker-search';
+    search.placeholder = 'Find a project';
+    search.setAttribute('aria-label', 'Find a project');
+    search.autocomplete = 'off';
+    var list = document.createElement('ul');
+    list.className = 'picker-list';
+    list.setAttribute('role', 'listbox');
+    list.id = select.id + '-list';
+    search.setAttribute('aria-controls', list.id);
+    var none = document.createElement('p');
+    none.className = 'picker-none';
+    none.textContent = 'No project matches.';
+    none.hidden = true;
+    pop.appendChild(search);
+    pop.appendChild(list);
+    pop.appendChild(none);
+    wrap.appendChild(button);
+    wrap.appendChild(pop);
+    select.parentNode.insertBefore(wrap, select);
+    select.classList.add('picker-native');
+    select.tabIndex = -1;
+    select.setAttribute('aria-hidden', 'true');
+
+    var items = [];
+    var groups = [];
+    var active = -1;
+    var count = 0;
+    function addOption(opt, group) {
+      var li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.id = select.id + '-opt-' + (count++);
+      li.className = 'picker-option';
+      var name = document.createElement('span');
+      name.className = 'picker-name';
+      var hint = opt.getAttribute('data-hint');
+      name.textContent = hint ? opt.textContent.replace(' (' + hint + ')', '') : opt.textContent;
+      li.appendChild(name);
+      if (hint) {
+        var sub = document.createElement('span');
+        sub.className = 'picker-hint';
+        sub.textContent = hint;
+        li.appendChild(sub);
+      }
+      li.setAttribute('aria-selected', opt.selected ? 'true' : 'false');
+      if (opt.selected) buttonText.textContent = opt.textContent;
+      var item = { li: li, value: opt.value, text: (opt.textContent + ' ' + opt.value).toLowerCase(), group: group };
+      li.addEventListener('mousedown', function (event) { event.preventDefault(); });
+      li.addEventListener('click', function () { choose(item); });
+      items.push(item);
+      list.appendChild(li);
+      if (group) group.items.push(item);
+    }
+    for (var c = 0; c < select.children.length; c++) {
+      var child = select.children[c];
+      if (child.tagName === 'OPTGROUP') {
+        var label = child.getAttribute('label');
+        var head = document.createElement('li');
+        head.setAttribute('role', 'presentation');
+        head.className = 'picker-group';
+        var group = { head: head, items: [], folded: label === 'Scratch' && !child.querySelector('option[selected]'), label: label };
+        if (group.folded) {
+          var more = document.createElement('button');
+          more.type = 'button';
+          more.className = 'picker-more';
+          head.appendChild(more);
+          more.addEventListener('mousedown', function (event) { event.preventDefault(); });
+          more.addEventListener('click', (function (g) {
+            return function () { g.folded = false; filter(); search.focus(); };
+          })(group));
+          group.more = more;
+        } else {
+          head.textContent = label;
+        }
+        list.appendChild(head);
+        groups.push(group);
+        for (var o = 0; o < child.children.length; o++) addOption(child.children[o], group);
+      } else {
+        addOption(child, null);
+      }
+    }
+
+    function visible() {
+      return items.filter(function (it) { return !it.li.hidden; });
+    }
+    function setActive(index) {
+      var shown = visible();
+      for (var i = 0; i < items.length; i++) items[i].li.classList.remove('active');
+      if (shown.length === 0) { active = -1; search.removeAttribute('aria-activedescendant'); return; }
+      active = Math.max(0, Math.min(index, shown.length - 1));
+      shown[active].li.classList.add('active');
+      search.setAttribute('aria-activedescendant', shown[active].li.id);
+      shown[active].li.scrollIntoView({ block: 'nearest' });
+    }
+    function filter() {
+      var wanted = search.value.trim().toLowerCase();
+      var hits = 0;
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        var match = wanted === '' || it.text.indexOf(wanted) !== -1;
+        var folded = it.group && it.group.folded && wanted === '';
+        it.li.hidden = !match || folded;
+        if (!it.li.hidden) hits++;
+      }
+      for (var g = 0; g < groups.length; g++) {
+        var gr = groups[g];
+        var any = gr.items.some(function (it) { return !it.li.hidden; });
+        if (gr.more) {
+          gr.more.textContent = gr.label + ' (' + gr.items.length + ')';
+          gr.head.hidden = !(gr.folded && wanted === '') && !any;
+          gr.more.disabled = !gr.folded || wanted !== '';
+        } else {
+          gr.head.hidden = !any;
+        }
+      }
+      none.hidden = hits !== 0;
+      setActive(0);
+    }
+    function open() {
+      pop.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      wrap.classList.add('open');
+      search.value = '';
+      filter();
+      var shown = visible();
+      for (var i = 0; i < shown.length; i++) if (shown[i].li.getAttribute('aria-selected') === 'true') setActive(i);
+      search.focus();
+    }
+    function close(refocus) {
+      pop.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      wrap.classList.remove('open');
+      if (refocus) button.focus();
+    }
+    function choose(item) {
+      close(true);
+      if (item.value === select.value) return;
+      select.value = item.value;
+      buttonText.textContent = item.li.querySelector('.picker-name').textContent;
+      select.form.submit();
+    }
+    button.addEventListener('click', function () { if (pop.hidden) open(); else close(false); });
+    search.addEventListener('input', filter);
+    search.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); setActive(active + 1); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(active - 1); }
+      else if (event.key === 'Enter') { event.preventDefault(); var shown = visible(); if (shown[active]) choose(shown[active]); }
+      else if (event.key === 'Escape') { event.preventDefault(); close(true); }
+    });
+    document.addEventListener('click', function (event) { if (!pop.hidden && !wrap.contains(event.target)) close(false); });
+    wrap.addEventListener('focusout', function (event) { if (!pop.hidden && event.relatedTarget && !wrap.contains(event.relatedTarget)) close(false); });
+  }
+
   function wire() {
     var themeButton = document.querySelector('[data-theme-toggle]');
     if (themeButton) {
@@ -580,10 +806,28 @@ const JS = `(function () {
         try { localStorage.setItem('hub-theme', next); } catch (e) { /* not saved */ }
       });
     }
+    var sidebarToggle = document.querySelector('[data-sidebar-toggle]');
+    if (sidebarToggle) {
+      var showSidebar = function () {
+        var collapsed = root.getAttribute('data-sidebar') === 'collapsed';
+        sidebarToggle.setAttribute('aria-pressed', collapsed ? 'true' : 'false');
+        sidebarToggle.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+      };
+      showSidebar();
+      sidebarToggle.addEventListener('click', function () {
+        var collapse = root.getAttribute('data-sidebar') !== 'collapsed';
+        if (collapse) root.setAttribute('data-sidebar', 'collapsed');
+        else root.removeAttribute('data-sidebar');
+        try { localStorage.setItem('hub-sidebar', collapse ? 'collapsed' : 'open'); } catch (e) { /* not saved */ }
+        showSidebar();
+      });
+    }
     // A link to the closed Notifications box opens it.
     var box = document.getElementById('notifications');
     if (box && location.hash === '#notifications') box.open = true;
     // A project picked in a feed's filter applies at once; without scripting its Show button does it.
+    var pickers = document.querySelectorAll('select[data-picker]');
+    for (var pk = 0; pk < pickers.length; pk++) picker(pickers[pk]);
     var autos = document.querySelectorAll('form[data-autosubmit] select');
     for (var a = 0; a < autos.length; a++) {
       autos[a].addEventListener('change', function (event) { event.currentTarget.form.submit(); });
