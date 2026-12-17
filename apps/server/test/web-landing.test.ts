@@ -77,9 +77,9 @@ describe('the landing page', () => {
     expect(html).toContain('href="https://github.com/abdulmuhg/context-hub/blob/main/docs/try-locally.md"');
   });
 
-  it('still shows the Overview at / to a signed-in browser', async () => {
+  it('still shows the Feed at / to a signed-in browser', async () => {
     const html = await (await fetch(`${url}/`, { headers: { cookie } })).text();
-    expect(html).toContain('<h1>Overview</h1>');
+    expect(html).toContain('<h1 class="sr">Feed</h1>');
   });
 
   it('redirects / to /login when LANDING is off', async () => {

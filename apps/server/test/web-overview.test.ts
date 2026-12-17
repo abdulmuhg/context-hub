@@ -9,7 +9,7 @@ import { recordUsage } from '../src/usage.js';
 import { createConnectCode } from '../src/oauth/store.js';
 import { AuthLimiter } from '../src/ratelimit.js';
 import type { WebConfig } from '../src/web/routes.js';
-import { overviewPage } from '../src/web/pages.js';
+import { overviewPage, waitlistPage } from '../src/web/pages.js';
 import { addToWaitlist } from '../src/waitlist.js';
 import { startServer } from './helpers.js';
 
@@ -95,17 +95,18 @@ async function overview(): Promise<string> {
   return res.text();
 }
 
-describe('the Overview page', () => {
-  it('shows the five number cards and a healthy status', async () => {
+describe('the Feed page', () => {
+  it('shows the status pills with a healthy status', async () => {
     addSession('a', 'local:alpha');
     const html = await overview();
-    for (const label of ['Status', 'Projects', 'Sessions', 'Last sync', 'Last backup']) expect(html).toContain(label);
-    expect(html).toContain('Healthy');
-    expect(html).not.toContain('Needs attention');
+    expect(html).toContain('<ul class="pills" aria-label="Status">');
+    expect(html).toContain('<li class="pill ok"><span class="dot" aria-hidden="true"></span>Healthy</li>');
+    expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
-    // One project, one session, and the run the collector reported.
-    expect(html).toMatch(/Projects<\/[a-z]+><[^>]*>1</);
-    expect(html).toMatch(/2 uploaded/);
+    // One project, one session, the run the collector reported and the backup.
+    expect(html).toContain('1 session &middot; 1 project');
+    expect(html).toMatch(/Sync <time datetime="[^"]+" data-time="ago">/);
+    expect(html).toMatch(/Backup <time datetime="[^"]+" data-time="ago">/);
   });
 
   it('shows model spend: today, calls today and the 30-day total', async () => {
@@ -114,14 +115,18 @@ describe('the Overview page', () => {
     call('2026-10-19T12:00:00.000Z'); // yesterday: $0.50 over the step
     call('2026-10-20T01:00:00.000Z');
     const html = await overview();
-    expect(html).toContain('Model spend');
-    expect(html).toContain('$0.50');
-    expect(html).toContain('1 call today · $1.00 in 30 days');
+    expect(html).toContain('Model spend, 14 days');
+    expect(html).toContain('Spend today $0.50');
+    expect(html).toContain('<span class="big">$0.50</span> today &middot; $1.00 in 30 days');
+    // One bar a day, each with its day and amount, drawn with attributes rather than inline styles.
+    expect(html).toContain('<title>2026-10-19: $0.50</title>');
+    expect(html).toContain('<title>2026-10-20: $0.50</title>');
+    expect(html).toContain('aria-label="Model spend per day, last 14 days"');
   });
 
   it('names the daily limit on the card when one is set', async () => {
     cfg.dailyBudgetUsd = 5;
-    expect(await overview()).toContain('No model calls recorded yet · limit $5.00');
+    expect(await overview()).toContain('No model calls recorded yet &middot; limit $5.00 a day.');
   });
 
   it('shows $0.00 and a hint when no call has been recorded', async () => {
@@ -149,9 +154,9 @@ describe('the Overview page', () => {
     markDigestPending(db, id, ago(HOUR));
     failDigest(db, id, 'the model timed out', clock.toISOString());
     const html = await overview();
-    expect(html).toContain('Needs attention');
+    expect(html).toContain('<a href="#problems"><span class="dot" aria-hidden="true"></span>1 problem</a>');
     expect(html).not.toContain('>Healthy<');
-    expect(html).toContain('Problems');
+    expect(html).toContain('<section class="card panel problems" id="problems"><h2>Problems</h2>');
     expect(html).toContain('the model timed out');
     expect(html).toContain('claude-code:a');
   });
@@ -165,6 +170,8 @@ describe('the Overview page', () => {
     const html = await overview();
     expect(html).toContain('The project page for local:alpha is waiting for the next sync of the computer that uploads its sessions.');
     expect(html).toMatch(/<ul><li>collector-pc, last synced <span class="muted"><time datetime="[^"]+" data-time="inline">/);
+    // The line links to the project it is about.
+    expect(html).toContain('<a class="fix" href="/projects/local%3Aalpha">Open project</a>');
   });
 
   it('lists pages that wait on an away computer under that computer and stays healthy', async () => {
@@ -178,14 +185,16 @@ describe('the Overview page', () => {
       ago(20 * 24 * HOUR),
     );
     const html = await overview();
-    expect(html).toContain('Healthy');
-    expect(html).toContain('No problems found · a computer is away');
-    expect(html).not.toContain('Needs attention');
+    expect(html).toContain('>Healthy</li>');
+    expect(html).toContain('<li class="pill warn"><a href="/computers"><span class="dot" aria-hidden="true"></span>1 computer away</a></li>');
+    expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
     expect(html).toContain('<h2>Away computers</h2>');
     expect(html).toContain('PC is away: 1 project page waits for its next sync. Last synced');
     expect(html).toContain('<li>local:alpha, behind since');
-    expect(html).toContain('Mark it away or retired on <a href="/sign-ins">Sign-ins</a>');
+    expect(html).toContain('Mark it away or retired on <a href="/computers">Computers</a>');
+    // The side panel lists the computer as away.
+    expect(html).toMatch(/<li><span class="dot warn" aria-hidden="true"><\/span><span class="name">PC<\/span><span class="muted">away &middot; <time/);
   });
 
   it('shows a retired computer as one line in the Away box without counting it as away', async () => {
@@ -198,8 +207,8 @@ describe('the Overview page', () => {
     );
     recordUploader(db, 'local:alpha', 2, ago(20 * 24 * HOUR));
     const html = await overview();
-    expect(html).toContain('No problems found<');
-    expect(html).not.toContain('a computer is away');
+    expect(html).toContain('>Healthy</li>');
+    expect(html).not.toContain('computer away');
     expect(html).toContain('<h2>Away computers</h2>');
     expect(html).toContain('PC is retired: 1 project page hidden until it syncs again.');
     expect(html).not.toContain('local:alpha, behind since');
@@ -210,9 +219,10 @@ describe('the Overview page', () => {
     markDigestPending(db, id, ago(HOUR));
     refuseDigest(db, id, 'the transcript holds secrets', clock.toISOString());
     const html = await overview();
-    expect(html).toContain('Healthy');
-    expect(html).not.toContain('Needs attention');
+    expect(html).toContain('>Healthy</li>');
+    expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
+    expect(html).toContain('1 summary refused');
     expect(html).toContain("won't be retried until the session changes");
     expect(html).toContain('the transcript holds secrets');
   });
@@ -220,27 +230,26 @@ describe('the Overview page', () => {
   it('says there is no backup status yet when the file is missing', async () => {
     cfg.backupStatusPath = null;
     const html = await overview();
-    expect(html).toContain('No backup status yet');
-    expect(html).toContain('Healthy');
+    expect(html).toContain('No backup yet');
+    expect(html).toContain('>Healthy</li>');
   });
 
-  it('shows the latest ten activity rows and a link to Activity', async () => {
-    for (let i = 0; i < 12; i++) {
+  it('shows the latest 25 activity rows and a link to Activity', async () => {
+    for (let i = 0; i < 30; i++) {
       logActivity(
         db,
         { direction: 'out', action: 'get_project', projectKey: 'local:alpha', sessionRef: null, actor: 'claude.ai', detail: `row ${i}` },
-        new Date(START.getTime() - (12 - i) * 60_000).toISOString(),
+        new Date(START.getTime() - (30 - i) * 60_000).toISOString(),
       );
     }
     const html = await overview();
-    expect(html).toContain('href="/activity"');
-    expect(html).toContain('row 11');
-    expect(html).toContain('row 2');
-    expect(html).not.toContain('row 1<');
-    expect(html).not.toContain('row 0');
+    expect(html).toContain('<a href="/activity">See all activity</a>');
+    expect(html).toContain('row 29<');
+    expect(html).toContain('row 5<');
+    expect(html).not.toContain('row 4<');
     // The What column names the action in plain words, not the MCP tool name behind it.
     expect(html).not.toContain('get_project');
-    expect(html.match(/read page/g)).toHaveLength(10);
+    expect(html.match(/read page/g)).toHaveLength(25);
   });
 
   it('escapes stored text and renders times as UTC time elements', async () => {
@@ -254,7 +263,7 @@ describe('the Overview page', () => {
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).not.toContain('<img onerror=x>');
     expect(html).toContain('&lt;script&gt;');
-    expect(html).toMatch(/<time datetime="2026-10-20T[^"]+Z">[^<]*UTC<\/time>/);
+    expect(html).toMatch(/<time datetime="2026-10-20T[^"]+Z"[^>]*>[^<]*UTC<\/time>/);
     expect(html).not.toMatch(/\sstyle=/);
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
     // No tag carries an inline handler; the stored text that looks like one is escaped into a cell.
@@ -267,36 +276,60 @@ describe('the Overview page', () => {
     // Four days on, the same run has gone quiet.
     clock = new Date(START.getTime() + 4 * 24 * HOUR);
     const html = await overview();
-    expect(html).toContain('Needs attention');
+    expect(html).toContain('class="pill bad"');
     expect(html).toMatch(/no sync run/i);
+    expect(html).toContain('<a class="fix" href="/computers">See computers</a>');
   });
 });
 
-describe('the waitlist card', () => {
+describe('the waitlist', () => {
   const on = () => overviewPage(db, { ...cfg, landing: true }, START.toISOString(), 'csrf');
 
-  it('lists who joined, newest first, only when LANDING is on', () => {
+  it('shows a count in the side panel only when LANDING is on, and lists who joined on its own page', () => {
     addToWaitlist(db, 'ada@example.com', new Date(START.getTime() - 60_000).toISOString());
     addToWaitlist(db, 'grace@example.com', START.toISOString());
     const html = on();
     expect(html).toContain('<h2>Waitlist</h2>');
-    expect(html).toContain('2 people want to hear when the hosted hub opens.');
-    expect(html.indexOf('grace@example.com')).toBeLessThan(html.indexOf('ada@example.com'));
-    expect(html.indexOf('<h2>Waitlist</h2>')).toBeLessThan(html.indexOf('<h2>Recent activity</h2>'));
+    expect(html).toContain('<span class="big">2</span> people want to hear when the hosted hub opens.');
+    expect(html).toContain('<a href="/waitlist">Open the waitlist</a>');
+    // The addresses stay off the Feed.
+    expect(html).not.toContain('ada@example.com');
     const off = overviewPage(db, { ...cfg, landing: false }, START.toISOString(), 'csrf');
     expect(off).not.toContain('Waitlist');
-    expect(off).not.toContain('ada@example.com');
+    const page = waitlistPage(db, 'csrf');
+    expect(page).toContain('2 people want to hear when the hosted hub opens.');
+    expect(page.indexOf('grace@example.com')).toBeLessThan(page.indexOf('ada@example.com'));
+  });
+
+  it('serves the waitlist page only when LANDING is on', async () => {
+    const { code } = createConnectCode(db, clock.toISOString());
+    const login = await fetch(url + '/login', {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code }),
+    });
+    const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!;
+    expect((await fetch(url + '/waitlist', { headers: { Cookie: cookie } })).status).toBe(404);
+    cfg.landing = true;
+    const res = await fetch(url + '/waitlist', { headers: { Cookie: cookie } });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('<h1>Waitlist</h1>');
+    // Signed out, it is a page like the others: off to the sign-in page.
+    const out = await fetch(url + '/waitlist', { redirect: 'manual' });
+    expect(out.status).toBe(302);
   });
 
   it('says so when nobody has joined, and counts one person as one', () => {
-    expect(on()).toContain('Nobody has joined yet.');
+    expect(waitlistPage(db, 'csrf')).toContain('Nobody has joined yet.');
     addToWaitlist(db, 'ada@example.com', START.toISOString());
-    expect(on()).toContain('1 person wants to hear when the hosted hub opens.');
+    expect(waitlistPage(db, 'csrf')).toContain('1 person wants to hear when the hosted hub opens.');
+    expect(on()).toContain('<span class="big">1</span> person wants');
   });
 
   it('escapes what was typed into the form', () => {
     db.prepare('INSERT INTO waitlist(email, created_at) VALUES (?, ?)').run('<b>x</b>@example.com', START.toISOString());
-    const html = on();
+    const html = waitlistPage(db, 'csrf');
     expect(html).toContain('&lt;b&gt;x&lt;/b&gt;@example.com');
     expect(html).not.toContain('<b>x</b>');
   });
@@ -304,7 +337,7 @@ describe('the waitlist card', () => {
   it('shows the newest 50 and says how many more there are', () => {
     const insert = db.prepare('INSERT INTO waitlist(email, created_at) VALUES (?, ?)');
     for (let i = 0; i < 53; i++) insert.run(`u${i}@example.com`, new Date(START.getTime() - i * 1000).toISOString());
-    const html = on();
+    const html = waitlistPage(db, 'csrf');
     expect(html).toContain('u0@example.com');
     expect(html).toContain('u49@example.com');
     expect(html).not.toContain('u50@example.com');

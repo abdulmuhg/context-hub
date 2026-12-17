@@ -48,20 +48,21 @@ describe('page shell', () => {
     expect(html.match(/<script/gi)).toHaveLength(1);
     expect(html).not.toMatch(/\sstyle=/);
     expect(html).not.toMatch(/\son[a-z]+=/);
-    for (const href of ['/', '/activity', '/projects', '/sign-ins']) expect(html).toContain(`href="${href}"`);
+    for (const href of ['/', '/projects', '/computers', '/sign-ins']) expect(html).toContain(`href="${href}"`);
     expect(html).toMatch(/<form method="post" action="\/logout">\s*<input type="hidden" name="csrf" value="[^"]+">/);
   });
 
-  it('marks only the active page in the sidebar', () => {
-    const html = pageShell({ title: 'Activity', active: 'activity', csrf: 'c', body: '<p>x</p>' });
+  it('marks only the active tab', () => {
+    const html = pageShell({ title: 'Computers', active: 'computers', csrf: 'c', body: '<p>x</p>' });
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
-    expect(html).toMatch(/<a href="\/activity"[^>]*aria-current="page"/);
+    expect(html).toMatch(/<a href="\/computers"[^>]*aria-current="page"/);
+    expect(html).toContain('<nav class="tabs" aria-label="Pages">');
     expect(html).toContain('<p>x</p>');
     expect(html).not.toMatch(/\sstyle=/);
   });
 
   it('escapes the title and csrf value', () => {
-    const html = pageShell({ title: '<b>"', active: 'overview', csrf: '"><x>', body: '' });
+    const html = pageShell({ title: '<b>"', active: 'feed', csrf: '"><x>', body: '' });
     expect(html).not.toContain('<b>"');
     expect(html).not.toContain('"><x>');
   });
@@ -84,7 +85,7 @@ describe('assets', () => {
     expect(res.headers.get('content-security-policy')).toBe(CSP);
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     const css = await res.text();
-    for (const c of ['#FAFAF9', '#151514', '#18181B', '#F5F5F3', '#FFFFFF', '#1C1C1A', '#E7E5E4', '#2E2E2B', '#78716C', '#A8A29E', '#15704A', '#2E9E6B', '#B42318', '#F04438']) {
+    for (const c of ['#F6F6F4', '#111110', '#18181B', '#F2F2EF', '#FFFFFF', '#1A1A18', '#E4E2DF', '#2A2A27', '#6B655F', '#A19B95', '#15704A', '#45B981', '#8F5300', '#EBA944', '#1D5FB8', '#7DB0F5', '#B42318', '#F04438']) {
       expect(css.toUpperCase()).toContain(c.toUpperCase());
     }
     expect(css).toContain('[data-theme="dark"]');

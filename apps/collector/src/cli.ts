@@ -751,7 +751,7 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
       }
       const host = (io.hostname ?? hostname)();
       const name = values.name ?? ((await io.ask(`Name for this computer [${host}]: `)).trim() || host);
-      const code = (await io.ask('Code from the dashboard (Sign-ins > Add a computer): ')).trim();
+      const code = (await io.ask('Code from the dashboard (Computers > Add a computer): ')).trim();
       if (code === '') throw new Fail('No code entered. Nothing saved.');
       const { label } = await connectWithCode(io, url, code, name);
       io.out(`Connected as "${label}". Next: hub projects, then hub track <project> and hub sync.`);

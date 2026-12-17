@@ -53,10 +53,29 @@ export function logActivitySafe(db: Db, e: ActivityEntry, now: string, log: (lin
   }
 }
 
+/** Which rows a listing covers: a direction, a project key, both or neither. */
+export interface ActivityFilter {
+  direction?: Direction;
+  projectKey?: string;
+}
+
+function activityWhere(opts: ActivityFilter): { where: string; args: string[] } {
+  const parts: string[] = [];
+  const args: string[] = [];
+  if (opts.direction) {
+    parts.push('direction = ?');
+    args.push(opts.direction);
+  }
+  if (opts.projectKey !== undefined) {
+    parts.push('project_key = ?');
+    args.push(opts.projectKey);
+  }
+  return { where: parts.length === 0 ? '' : `WHERE ${parts.join(' AND ')}`, args };
+}
+
 /** Newest first. */
-export function listActivity(db: Db, opts: { direction?: Direction; limit: number; offset: number }): ActivityRow[] {
-  const where = opts.direction ? 'WHERE direction = ?' : '';
-  const args: (string | number)[] = opts.direction ? [opts.direction] : [];
+export function listActivity(db: Db, opts: ActivityFilter & { limit: number; offset: number }): ActivityRow[] {
+  const { where, args } = activityWhere(opts);
   return db
     .prepare(
       `SELECT id, at, direction, action, project_key AS projectKey, session_ref AS sessionRef, actor, detail, trigger
@@ -66,10 +85,18 @@ export function listActivity(db: Db, opts: { direction?: Direction; limit: numbe
 }
 
 /** How many rows a listing would have, so the Activity page knows its last page. */
-export function countActivity(db: Db, opts: { direction?: Direction } = {}): number {
-  const where = opts.direction ? 'WHERE direction = ?' : '';
-  const args: string[] = opts.direction ? [opts.direction] : [];
+export function countActivity(db: Db, opts: ActivityFilter = {}): number {
+  const { where, args } = activityWhere(opts);
   return (db.prepare(`SELECT COUNT(*) AS n FROM activity ${where}`).get(...args) as { n: number }).n;
+}
+
+/** The project keys that have activity in the log, for the project filter, by most recent first. */
+export function activityProjects(db: Db): string[] {
+  return (
+    db
+      .prepare('SELECT project_key AS k FROM activity WHERE project_key IS NOT NULL GROUP BY project_key ORDER BY MAX(at) DESC')
+      .all() as { k: string }[]
+  ).map((r) => r.k);
 }
 
 export function forgetActivityForSession(db: Db, sessionRef: string): void {

@@ -101,7 +101,7 @@ describe('hub login', () => {
   it('asks for the address, offers the host name as the default and keeps it on an empty answer', async () => {
     answers = ['https://hub.example.com', '', 'ABCD-EFGH'];
     expect(await run(['login'], io)).toBe(0);
-    expect(asked).toEqual(['Hub address (https://...): ', 'Name for this computer [test-host]: ', 'Code from the dashboard (Sign-ins > Add a computer): ']);
+    expect(asked).toEqual(['Hub address (https://...): ', 'Name for this computer [test-host]: ', 'Code from the dashboard (Computers > Add a computer): ']);
     expect(bodies).toEqual([{ code: 'ABCD-EFGH', name: 'test-host' }]);
   });
 
@@ -117,7 +117,7 @@ describe('hub login', () => {
     status = 401;
     answers = ['WRONG-CODE'];
     expect(await run(['login', '--url', 'https://hub.example.com', '--name', 'x'], io)).toBe(1);
-    expect(err.join('\n')).toContain("That code didn't work: it has expired, was already used, or was mistyped. Get a new line from Sign-ins → Add a computer and paste it.");
+    expect(err.join('\n')).toContain("That code didn't work: it has expired, was already used, or was mistyped. Get a new line from Computers → Add a computer and paste it.");
     expect(loadConfig(io.hubDir).server_url).toBeFalsy();
     expect(loadToken(io.hubDir)).toBeFalsy();
   });
@@ -159,7 +159,7 @@ describe('hub login', () => {
     status = 401;
     answers = ['OLD-CODE'];
     expect(await run(['login', '--url', 'https://hub.example.com', '--name', 'x'], io)).toBe(1);
-    expect(err.join('\n')).toContain('Get a new line from Sign-ins → Add a computer and paste it.');
+    expect(err.join('\n')).toContain('Get a new line from Computers → Add a computer and paste it.');
     expect(loadToken(io.hubDir)).toBe('old');
     expect(loadConfig(io.hubDir).label).toBeUndefined();
   });

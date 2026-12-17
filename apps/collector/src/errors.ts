@@ -46,7 +46,7 @@ export function plainReason(e: unknown): string {
   return err?.message ?? String(e);
 }
 
-const NEW_LINE = 'Get a new line from Sign-ins → Add a computer and paste it.';
+const NEW_LINE = 'Get a new line from Computers → Add a computer and paste it.';
 
 /** What to show for any error: what happened and the one thing to do. A stack trace goes to the log, never the screen. */
 export function friendlyMessage(e: unknown, hubDir: string, now: Date = new Date()): string {

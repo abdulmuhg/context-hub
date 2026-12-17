@@ -71,6 +71,26 @@ export function spendBetween(db: Db, fromIso: string, toIso: string): Spend {
     .get(fromIso, toIso) as Spend;
 }
 
+/**
+ * Spend per UTC day for the `days` days ending with today, oldest first, in micro-dollars.
+ * Days with no calls are 0, so the list always has `days` entries.
+ */
+export function dailySpend(db: Db, now: string, days: number): { day: string; micro_usd: number }[] {
+  const today = utcDayStart(now);
+  const from = addDays(today, -(days - 1));
+  const rows = db
+    .prepare(
+      `SELECT substr(at, 1, 10) AS day, COALESCE(SUM(cost_micro_usd), 0) AS micro_usd
+       FROM model_usage WHERE at >= ? AND at < ? GROUP BY day`,
+    )
+    .all(from, addDays(today, 1)) as { day: string; micro_usd: number }[];
+  const byDay = new Map(rows.map((r) => [r.day, r.micro_usd]));
+  return Array.from({ length: days }, (_, i) => {
+    const day = addDays(from, i).slice(0, 10);
+    return { day, micro_usd: byDay.get(day) ?? 0 };
+  });
+}
+
 /** The daily limit from the environment: a positive number of US dollars, or null when unset. */
 export function parseDailyBudgetUsd(raw: string | undefined): number | null {
   if (raw === undefined || raw.trim() === '') return null;

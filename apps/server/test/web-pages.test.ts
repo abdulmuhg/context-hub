@@ -111,19 +111,19 @@ describe('the Activity page', () => {
     for (let i = 0; i < 120; i++) log(new Date(START.getTime() - (120 - i) * MINUTE).toISOString(), { detail: `row ${i}` });
     const html = await page('/activity');
     expect(html.match(/read page/g)).toHaveLength(50);
-    expect(html).toContain('row 119</td>');
-    expect(html).toContain('row 70</td>');
-    expect(html).not.toContain('row 69</td>');
+    expect(html).toContain('row 119</span>');
+    expect(html).toContain('row 70</span>');
+    expect(html).not.toContain('row 69</span>');
     expect(html).toContain('href="/activity?page=2"');
 
     const two = await page('/activity?page=2');
-    expect(two).toContain('row 69</td>');
-    expect(two).toContain('row 20</td>');
+    expect(two).toContain('row 69</span>');
+    expect(two).toContain('row 20</span>');
     expect(two).toContain('href="/activity?page=3"');
 
     const three = await page('/activity?page=3');
     expect(three.match(/read page/g)).toHaveLength(20);
-    expect(three).toContain('row 0</td>');
+    expect(three).toContain('row 0</span>');
     expect(three).not.toContain('?page=4');
   });
 
@@ -133,15 +133,16 @@ describe('the Activity page', () => {
     log(ago(3 * MINUTE), { direction: 'in', action: 'delete', projectKey: 'local:alpha', actor: 'collector' });
     log(ago(4 * MINUTE), { direction: 'in', action: 'sync', projectKey: null, actor: 'laptop', detail: '2 uploaded, 0 unchanged' });
     const html = await page('/activity');
-    for (const th of ['Time', 'Direction', 'What', 'Project', 'By']) expect(html).toContain(`<th>${th}</th>`);
-    expect(html).toContain(`<time datetime="${ago(MINUTE)}"`);
+    // Each line: the time, an arrow for the direction, what happened, the project and who did it.
+    for (const part of ['feed-time', 'feed-dir', 'feed-what', 'feed-project', 'feed-by']) expect(html).toContain(`<span class="${part}"`);
+    expect(html).toContain(`<time datetime="${ago(MINUTE)}" data-time="clock"`);
     expect(html).toContain('search');
     expect(html).toContain('redirect loop');
     expect(html).toContain('Claude Code (read token: laptop)');
     expect(html).toContain('note');
     expect(html).toContain('github.com/abdulmuhg/jsonroom');
     expect(html).toContain('deleted');
-    expect(html).toContain('<td>collector</td>');
+    expect(html).toContain('<span class="feed-by">collector</span>');
     expect(html).toContain('sync');
     // Friendly directions, not the stored codes.
     expect(html).toContain('saved in');
@@ -181,7 +182,7 @@ describe('the Activity page', () => {
     const html = await page('/activity');
     expect(html).toContain('3 sessions');
     expect(html).toContain('1 session');
-    expect(html.match(/sessions?<\/span>/g)).toHaveLength(3);
+    expect(html.match(/sessions?<\/b>/g)).toHaveLength(3);
   });
 
   it("names what started a computer's run under By, and keeps uploads started differently apart", async () => {
@@ -194,7 +195,7 @@ describe('the Activity page', () => {
     expect(html).toContain('collector<span class="sub">auto sync</span>');
     expect(html).toContain('collector<span class="sub">terminal</span>');
     // Three uploads, three ways: none folds into another.
-    expect(html.match(/1 session<\/span>/g)).toHaveLength(3);
+    expect(html.match(/1 session<\/b>/g)).toHaveLength(3);
   });
 
   it('keeps the direction filter in the pager links', async () => {
@@ -208,8 +209,9 @@ describe('the Activity page', () => {
     expect(one).not.toContain('save ');
 
     const two = await page('/activity?direction=out&page=2');
-    expect(two).toContain('href="/activity?direction=out&amp;page=1"');
-    expect(two).toContain('read 9</td>');
+    // Page one is the plain address, so the link back carries only the filter.
+    expect(two).toContain('<a href="/activity?direction=out">Newer</a>');
+    expect(two).toContain('read 9</span>');
     expect(two).not.toContain('save ');
   });
 
@@ -225,25 +227,25 @@ describe('the Activity page', () => {
     }
     const html = await page('/activity');
     expect(html).toContain('4 sessions');
-    expect(html.match(/sessions?<\/span>/g)).toHaveLength(1);
+    expect(html.match(/sessions?<\/b>/g)).toHaveLength(1);
   });
 
   it('clamps a page number that is not a page instead of failing', async () => {
     for (let i = 0; i < 120; i++) log(new Date(START.getTime() - (120 - i) * MINUTE).toISOString(), { detail: `row ${i}` });
     for (const q of ['?page=0', '?page=-5', '?page=abc', '?page=', '?page=1e9']) {
       const html = await page('/activity' + q);
-      expect(html).toContain('row 119</td>');
+      expect(html).toContain('row 119</span>');
     }
     // Past the end lands on the last page, not an empty one.
     const far = await page('/activity?page=9999');
-    expect(far).toContain('row 0</td>');
+    expect(far).toContain('row 0</span>');
     expect(far).not.toContain('?page=10000');
     // An unknown direction is ignored rather than refused.
     const odd = await page('/activity?direction=sideways');
-    expect(odd).toContain('row 119</td>');
+    expect(odd).toContain('row 119</span>');
   });
 
-  it('folds the Overview table the same way, through the one shared renderer', async () => {
+  it('folds the Feed the same way, through the one shared renderer', async () => {
     for (let i = 0; i < 12; i++) {
       log(new Date(START.getTime() - i * 30_000).toISOString(), {
         direction: 'in',
@@ -252,11 +254,40 @@ describe('the Activity page', () => {
         actor: 'collector',
       });
     }
-    // The Overview takes the newest ten rows; being one run, they are one line.
+    // The Feed takes the newest 25 rows; these twelve, being one run, are one line.
     const html = await page('/');
-    expect(html).toContain('10 sessions');
+    expect(html).toContain('12 sessions');
     expect(html).not.toContain('upload');
     expect(html).toContain('saved in');
+  });
+
+  it('filters by project, keeps the project in the direction chips and the pager, and ignores an unknown key', async () => {
+    for (let i = 0; i < 60; i++) {
+      log(new Date(START.getTime() - (60 - i) * MINUTE).toISOString(), { projectKey: JSONROOM, detail: `json ${i}` });
+      log(new Date(START.getTime() - (60 - i) * MINUTE - 1000).toISOString(), { projectKey: 'local:alpha', detail: `alpha ${i}` });
+    }
+    const key = encodeURIComponent(JSONROOM);
+    const one = await page(`/activity?project=${key}`);
+    expect(one).toContain('json 59</span>');
+    expect(one).not.toContain('alpha 59</span>');
+    // The picker lists the projects with activity and marks the one shown.
+    expect(one).toContain(`<option value="${JSONROOM}" selected>`);
+    expect(one).toContain('<option value="local:alpha">');
+    expect(one).toContain(`href="/activity?direction=in&amp;project=${key}"`);
+    expect(one).toContain(`href="/activity?project=${key}&amp;page=2"`);
+    // A key with no activity is dropped rather than showing an empty log.
+    const odd = await page('/activity?project=nothing-here');
+    expect(odd).toContain('json 59</span>');
+    expect(odd).toContain('alpha 59</span>');
+  });
+
+  it('heads the feed with a day heading for each UTC day, for app.js to redraw in local days', async () => {
+    log('2026-10-19T23:30:00.000Z', { detail: 'late' });
+    log('2026-10-20T00:00:00.000Z', { detail: 'early' });
+    const html = await page('/activity');
+    expect(html).toContain('<li class="feed-day" data-day="2026-10-20">2026-10-20</li>');
+    expect(html).toContain('<li class="feed-day" data-day="2026-10-19">2026-10-19</li>');
+    expect(html.indexOf('data-day="2026-10-20"')).toBeLessThan(html.indexOf('data-day="2026-10-19"'));
   });
 
   it('says so when there is nothing to show', async () => {
@@ -281,6 +312,23 @@ describe('the Projects page', () => {
     // Two main sessions in jsonroom, one in alpha.
     expect(html).toMatch(/>2</);
     expect(html).toContain('No summary yet');
+  });
+
+  it('draws each project\'s last 14 days as bars and flags a state page that is out of date', async () => {
+    addSession('a', JSONROOM);
+    addSession('b', JSONROOM, { at: ago(30 * HOUR) });
+    addSession('c', 'local:alpha', { at: ago(40 * 24 * HOUR) });
+    saveProjectState(db, projectId(JSONROOM), { summary: 'A JSON viewer.', body: '# jsonroom', model: 'm' }, ago(HOUR), true);
+    db.prepare('UPDATE project_states SET dirty = 1').run();
+    const html = await page('/projects');
+    expect(html).toContain('aria-label="2 sessions active in the last 14 days"');
+    // A project quiet for 40 days still gets its chart, all empty.
+    expect(html).toContain('aria-label="0 sessions active in the last 14 days"');
+    expect(html.match(/<rect /g)).toHaveLength(28);
+    expect(html).toContain('<span class="flag warn">page out of date</span>');
+    // Bar heights are attributes, never inline styles, which the CSP would block.
+    expect(html).not.toMatch(/\sstyle=/);
+    expect(html).toContain('data-filter-rows="table.projects"');
   });
 
   it('says so when no project has been synced yet', async () => {
