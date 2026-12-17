@@ -96,18 +96,17 @@ async function overview(path = '/'): Promise<string> {
 }
 
 describe('the Feed page', () => {
-  it('shows the status pills with a healthy status', async () => {
+  it('keeps sync, backup and counts in a Status panel, with no notifications when healthy', async () => {
     addSession('a', 'local:alpha');
     const html = await overview();
-    expect(html).toContain('<ul class="pills" aria-label="Status">');
-    expect(html).toContain('<li class="pill ok"><span class="dot" aria-hidden="true"></span>Healthy</li>');
-    expect(html).not.toContain('class="pill bad"');
+    expect(html).not.toContain('class="pills"');
     expect(html).not.toContain('Problems');
     expect(html).not.toContain('id="notifications"');
+    expect(html).toContain('<section class="card panel"><h2>Status</h2><ul class="mini">');
     // One project, one session, the run the collector reported and the backup.
-    expect(html).toContain('1 session &middot; 1 project');
-    expect(html).toMatch(/Sync <time datetime="[^"]+" data-time="ago">/);
-    expect(html).toMatch(/Backup <time datetime="[^"]+" data-time="ago">/);
+    expect(html).toContain('<span class="name">Stored</span><span class="muted">1 session &middot; 1 project</span>');
+    expect(html).toMatch(/<span class="dot ok" aria-hidden="true"><\/span><span class="name">Sync<\/span><span class="muted"><time datetime="[^"]+" data-time="ago">/);
+    expect(html).toMatch(/<span class="dot ok" aria-hidden="true"><\/span><span class="name">Backup<\/span><span class="muted"><time datetime="[^"]+" data-time="ago">/);
   });
 
   it('shows model spend: today, calls today and the 30-day total', async () => {
@@ -117,7 +116,6 @@ describe('the Feed page', () => {
     call('2026-10-20T01:00:00.000Z');
     const html = await overview();
     expect(html).toContain('Model spend, 14 days');
-    expect(html).toContain('Spend today $0.50');
     expect(html).toContain('<span class="big">$0.50</span> today &middot; $1.00 in 30 days');
     // One bar a day, each with its day and amount, drawn with attributes rather than inline styles.
     expect(html).toContain('<title>2026-10-19: $0.50</title>');
@@ -130,10 +128,9 @@ describe('the Feed page', () => {
     expect(await overview()).toContain('No model calls recorded yet &middot; limit $5.00 a day.');
   });
 
-  it('shows $0.00 and a hint when no call has been recorded', async () => {
+  it('shows a hint when no call has been recorded', async () => {
     const html = await overview();
     expect(html).toContain('Model spend');
-    expect(html).toContain('$0.00');
     expect(html).toContain('No model calls recorded yet');
   });
 
@@ -150,13 +147,11 @@ describe('the Feed page', () => {
     expect(html).toContain(`datetime="${ago(HOUR)}"`);
   });
 
-  it('lists problems in a Notifications box that stays closed, with the pill pointing at it', async () => {
+  it('lists problems in a Notifications box that stays closed', async () => {
     const id = addSession('a', 'local:alpha');
     markDigestPending(db, id, ago(HOUR));
     failDigest(db, id, 'the model timed out', clock.toISOString());
     const html = await overview();
-    expect(html).toContain('<a href="#notifications"><span class="dot" aria-hidden="true"></span>1 problem</a>');
-    expect(html).not.toContain('>Healthy<');
     expect(html).toContain(
       '<details class="card panel notifications has-problems" id="notifications"><summary><h2>Notifications</h2><span class="muted">1 problem</span></summary><h3>Problems</h3>',
     );
@@ -208,9 +203,7 @@ describe('the Feed page', () => {
       ago(20 * 24 * HOUR),
     );
     const html = await overview();
-    expect(html).toContain('>Healthy</li>');
-    expect(html).toContain('<li class="pill warn"><a href="/computers"><span class="dot" aria-hidden="true"></span>1 computer away</a></li>');
-    expect(html).not.toContain('class="pill bad"');
+    expect(html).not.toContain('has-problems');
     expect(html).not.toContain('Problems');
     expect(html).toContain(
       '<details class="card panel notifications" id="notifications"><summary><h2>Notifications</h2><span class="muted">1 away</span></summary><h3>Away computers</h3>',
@@ -232,8 +225,8 @@ describe('the Feed page', () => {
     );
     recordUploader(db, 'local:alpha', 2, ago(20 * 24 * HOUR));
     const html = await overview();
-    expect(html).toContain('>Healthy</li>');
-    expect(html).not.toContain('computer away');
+    expect(html).not.toContain('has-problems');
+    expect(html).not.toContain('1 away');
     expect(html).toContain('<summary><h2>Notifications</h2><span class="muted">1 retired</span></summary><h3>Away computers</h3>');
     expect(html).toContain('PC is retired: 1 project page hidden until it syncs again.');
     expect(html).not.toContain('alpha, behind since');
@@ -244,10 +237,8 @@ describe('the Feed page', () => {
     markDigestPending(db, id, ago(HOUR));
     refuseDigest(db, id, 'the transcript holds secrets', clock.toISOString());
     const html = await overview();
-    expect(html).toContain('>Healthy</li>');
-    expect(html).not.toContain('class="pill bad"');
+    expect(html).not.toContain('has-problems');
     expect(html).not.toContain('Problems');
-    expect(html).toContain('1 summary refused');
     expect(html).toContain('<summary><h2>Notifications</h2><span class="muted">1 notice</span></summary><h3>Notices</h3>');
     expect(html).toContain("won't be retried until the session changes");
     expect(html).toContain('the transcript holds secrets');
@@ -256,8 +247,8 @@ describe('the Feed page', () => {
   it('says there is no backup status yet when the file is missing', async () => {
     cfg.backupStatusPath = null;
     const html = await overview();
-    expect(html).toContain('No backup yet');
-    expect(html).toContain('>Healthy</li>');
+    expect(html).toContain('<span class="dot" aria-hidden="true"></span><span class="name">Backup</span><span class="muted">not yet</span>');
+    expect(html).not.toContain('id="notifications"');
   });
 
   it('shows the latest 25 activity rows and a link to Activity', async () => {
@@ -302,7 +293,7 @@ describe('the Feed page', () => {
     // Four days on, the same run has gone quiet.
     clock = new Date(START.getTime() + 4 * 24 * HOUR);
     const html = await overview();
-    expect(html).toContain('class="pill bad"');
+    expect(html).toContain('<span class="dot bad" aria-hidden="true"></span><span class="name">Sync</span>');
     expect(html).toMatch(/no sync run/i);
     expect(html).toContain('<a class="fix" href="/computers">See computers</a>');
   });

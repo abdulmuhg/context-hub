@@ -56,7 +56,10 @@ describe('page shell', () => {
     const html = pageShell({ title: 'Computers', active: 'computers', csrf: 'c', body: '<p>x</p>' });
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(html).toMatch(/<a href="\/computers"[^>]*aria-current="page"/);
-    expect(html).toContain('<nav class="tabs" aria-label="Pages">');
+    expect(html).toContain('<nav class="nav" aria-label="Pages">');
+    // Every page carries an icon and keeps its name for screen readers and narrow screens.
+    expect(html.match(/<a href="[^"]+" title="[^"]+"(?: aria-current="page")?><svg [^>]*aria-hidden="true"/g)).toHaveLength(4);
+    expect(html).toContain('<span class="nav-label">Computers</span>');
     expect(html).toContain('<p>x</p>');
     expect(html).not.toMatch(/\sstyle=/);
   });

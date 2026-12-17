@@ -193,58 +193,58 @@ td .sub.mono { font-size: 12px; }
 .table-wrap { overflow-x: auto; }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
-/* The top bar: name, page tabs, theme and Sign out. */
-.appbar { background: var(--card); border-bottom: 1px solid var(--hairline); }
-.appbar-inner {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 0 24px;
+/* The sidebar: name, the pages with their icons, then theme and Sign out at the bottom. */
+.shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  box-sizing: border-box;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 24px;
-  min-height: 56px;
+  padding: 20px 12px 16px;
+  background: var(--card);
+  border-right: 1px solid var(--hairline);
 }
-.brand { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; }
-.tabs { display: flex; gap: 4px; align-self: stretch; }
-.tabs a {
-  display: flex;
-  align-items: center;
-  padding: 0 12px;
-  text-decoration: none;
-  color: var(--muted);
-  font-weight: 500;
-  border-bottom: 2px solid transparent;
-  white-space: nowrap;
-}
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
-.appbar-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-.appbar-actions form { margin: 0; }
-.content { max-width: 1280px; margin: 0 auto; padding: 24px; }
-
-/* Feed: the status pills, the feed and the side panel. */
-.pills { list-style: none; padding: 0; margin: 0 0 16px; display: flex; flex-wrap: wrap; gap: 8px; }
-.pills li { margin: 0; }
-.pill {
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; }
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--card);
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--hairline);
-  border-radius: 999px;
-  background: var(--card);
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.nav { display: flex; flex-direction: column; gap: 2px; }
+.nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--muted);
   font-weight: 500;
+  text-decoration: none;
   white-space: nowrap;
 }
-.pill a { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
+.nav a:hover { color: var(--ink); background: var(--chip); }
+.nav a[aria-current="page"] { color: var(--ink); background: var(--chip); }
+.nav svg, .sign-out svg { width: 18px; height: 18px; flex: none; }
+.sidebar-foot { margin-top: auto; display: flex; align-items: center; gap: 4px; }
+.sidebar-foot form { margin: 0; }
+.sign-out { display: inline-flex; align-items: center; gap: 8px; border-color: transparent; }
+.content { max-width: 1280px; margin: 0 auto; padding: 24px 32px; width: 100%; box-sizing: border-box; min-width: 0; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bar); flex: none; display: inline-block; }
-.dot.ok, .pill.ok .dot { background: var(--success); }
-.dot.warn, .pill.warn .dot { background: var(--warn); }
-.dot.bad, .pill.bad .dot { background: var(--danger); }
-.pill.ok { color: var(--success); }
-.pill.bad { color: var(--danger); border-color: var(--danger); }
-.pill.warn { color: var(--warn); }
+.dot.ok { background: var(--success); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--danger); }
 
 .workbench { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .feed-card { padding: 16px 20px 8px; }
@@ -384,6 +384,14 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
 
 /* Narrow screens: the side panel drops under the feed, problems first. */
 @media (max-width: 1023px) {
+  .shell { grid-template-columns: 64px minmax(0, 1fr); }
+  .sidebar { padding: 16px 10px; align-items: center; }
+  .brand { padding: 0; }
+  .nav a { justify-content: center; padding: 0; width: 40px; height: 40px; }
+  .brand-name, .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .sidebar-foot { flex-direction: column; }
+  .sign-out { width: 36px; padding: 0; justify-content: center; }
+  .content { padding: 24px; }
   .workbench { grid-template-columns: minmax(0, 1fr); }
   .rail { display: contents; }
   .rail .notifications { order: -1; }
@@ -391,15 +399,41 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
   .workbench { gap: 16px; }
 }
 
-/* Phone: the tabs get their own row and scroll sideways, the pills scroll too, and each feed
-   line becomes two lines. */
+/* Phone: the sidebar becomes a slim top bar, the pages a bar of icons along the bottom, and each
+   feed line becomes two lines. */
 @media (max-width: 767px) {
-  .appbar-inner { flex-wrap: wrap; padding: 0 16px; gap: 0 12px; min-height: 0; }
-  .brand { padding: 14px 0; }
-  .tabs { order: 3; width: 100%; overflow-x: auto; margin: 0 -16px; padding: 0 12px; flex: 1 0 100%; scrollbar-width: none; }
-  .tabs a { padding: 10px 10px 8px; }
-  .content { padding: 16px; }
-  .pills { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px 16px; padding: 0 16px; scrollbar-width: none; }
+  .shell { display: block; }
+  .sidebar {
+    position: sticky;
+    z-index: 2;
+    height: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .brand-name { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .sidebar-foot { flex-direction: row; margin: 0 0 0 auto; }
+  .nav {
+    position: fixed;
+    z-index: 2;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    flex-direction: row;
+    gap: 0;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: var(--card);
+    border-top: 1px solid var(--hairline);
+  }
+  .nav a { flex: 1 1 0; flex-direction: column; gap: 2px; width: auto; height: 52px; font-size: 11px; }
+  .nav a:hover { background: transparent; }
+  .nav a[aria-current="page"] { background: transparent; }
+  .nav a[aria-current="page"] svg { color: var(--ink); }
+  .nav .nav-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .content { padding: 16px 16px calc(84px + env(safe-area-inset-bottom)); }
   .feed-card { padding: 12px 14px 4px; }
   .feed-row {
     grid-template-columns: 22px minmax(0, 1fr) auto;
@@ -546,14 +580,9 @@ const JS = `(function () {
         try { localStorage.setItem('hub-theme', next); } catch (e) { /* not saved */ }
       });
     }
-    // The status pills point at the closed Notifications box; following one opens it.
+    // A link to the closed Notifications box opens it.
     var box = document.getElementById('notifications');
-    if (box) {
-      var openBox = function () { box.open = true; };
-      if (location.hash === '#notifications') openBox();
-      var toBox = document.querySelectorAll('a[href="#notifications"]');
-      for (var n = 0; n < toBox.length; n++) toBox[n].addEventListener('click', openBox);
-    }
+    if (box && location.hash === '#notifications') box.open = true;
     // A project picked in a feed's filter applies at once; without scripting its Show button does it.
     var autos = document.querySelectorAll('form[data-autosubmit] select');
     for (var a = 0; a < autos.length; a++) {
