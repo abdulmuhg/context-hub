@@ -12,6 +12,8 @@ export interface TokenRow {
   created_at: string;
   revoked_at: string | null;
   last_used_at: string | null;
+  /** The owner's mark on a computer (upload token) known to be off, until its next sync. */
+  mark: 'away' | 'retired' | null;
 }
 
 function hashToken(token: string): string {
@@ -45,7 +47,7 @@ export function retireIngestToken(db: Db, token: string, now: string): boolean {
 
 export function listTokens(db: Db): TokenRow[] {
   return db
-    .prepare('SELECT id, label, scope, created_at, revoked_at, last_used_at FROM tokens ORDER BY id')
+    .prepare('SELECT id, label, scope, created_at, revoked_at, last_used_at, mark FROM tokens ORDER BY id')
     .all() as TokenRow[];
 }
 

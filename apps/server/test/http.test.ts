@@ -5,7 +5,8 @@ import { MAX_BODY, send } from '../src/http.js';
 import { AuthLimiter } from '../src/ratelimit.js';
 import { createGrant, issueTokens, listGrants } from '../src/oauth/store.js';
 import { latestSyncRun, listActivity } from '../src/activity.js';
-import { createToken, revokeToken } from '../src/tokens.js';
+import { markComputer } from '../src/devices.js';
+import { createToken, listTokens, revokeToken } from '../src/tokens.js';
 import { contentHash } from '@context-hub/core';
 import { getProjectState, nextDueDigest, saveProjectState } from '../src/digest-store.js';
 import { gz, makeSession, startServer, text } from './helpers.js';
@@ -570,6 +571,13 @@ describe('POST /api/sync-runs', () => {
     expect(latestSyncRun(db)).toMatchObject({ finishedAt: good.finished_at, uploaded: 2, unchanged: 5, errors: 0 });
   });
 
+  it("clears the owner's away or retired mark: the computer is back", async () => {
+    const id = listTokens(db).find((t) => t.label === 'collector')!.id;
+    markComputer(db, id, 'retired', NOW.toISOString());
+    await report(ingest, good);
+    expect(listTokens(db).find((t) => t.id === id)!.mark).toBeNull();
+  });
+
   it('logs what started the run beside it', async () => {
     await call('POST', '/api/sync-runs', {
       token: ingest,
@@ -602,6 +610,32 @@ describe('POST /api/sync-runs', () => {
       expect((await report(ingest, { ...good, pages_left: bad })).status).toBe(400);
     }
     expect(latestSyncRun(db)).toBeNull();
+  });
+});
+
+describe('POST /api/heartbeat', () => {
+  const heartbeat = (token: string | undefined) => call('POST', '/api/heartbeat', { token });
+  const heartbeatOf = (label: string) => (db.prepare('SELECT heartbeat_at FROM tokens WHERE label = ?').get(label) as { heartbeat_at: string | null }).heartbeat_at;
+
+  it("records the computer's I'm here at the server's time and answers 204", async () => {
+    const res = await heartbeat(ingest);
+    expect(res.status).toBe(204);
+    expect(heartbeatOf('collector')).toBe(NOW.toISOString());
+  });
+
+  it('refuses a read token (403) and a missing token (401)', async () => {
+    expect((await heartbeat(read)).status).toBe(403);
+    expect((await heartbeat(undefined)).status).toBe(401);
+    expect(heartbeatOf('collector')).toBeNull();
+    expect(heartbeatOf('assistant')).toBeNull();
+  });
+
+  it('is not a sync run and leaves the owner\'s mark alone', async () => {
+    const id = listTokens(db).find((t) => t.label === 'collector')!.id;
+    markComputer(db, id, 'away', NOW.toISOString());
+    await heartbeat(ingest);
+    expect(latestSyncRun(db)).toBeNull();
+    expect(listTokens(db).find((t) => t.id === id)!.mark).toBe('away');
   });
 });
 

@@ -12,7 +12,7 @@ import {
   repointHook,
 } from './auto.js';
 import { antigravityInstalled, printRows, runClaudeCommand, summariesRow, type Row } from './checks.js';
-import { connectWithCode, mainSessions, newProjects, plural, scanOpts, type Io } from './cli.js';
+import { connectWithCode, mainSessions, newProjects, plural, scanOpts, startHeartbeat, type Io } from './cli.js';
 import { ANTIGRAVITY_SKILLS, SLASH_COMMANDS } from './commands.js';
 import { loadConfig, loadToken, saveConfig } from './config.js';
 import { Fail, friendlyMessage } from './errors.js';
@@ -160,6 +160,18 @@ export async function setupCase(io: Io, args: string[], sync: Sync): Promise<num
       } catch (e) {
         rows.push(['!', `Antigravity auto sync not changed: ${(e as Error).message}`]);
       }
+    }
+  }
+
+  // The hourly "I'm here" goes with auto sync: set up (or pointed at the bundle just installed) wherever auto sync is on.
+  if (connected) {
+    const settingsPath = join(io.home, '.claude', 'settings.json');
+    const autoIsOn =
+      autoStatus(settingsPath, join(io.hubDir, 'auto.log')).on ||
+      (hasAntigravity && antigravityAutoStatus(join(io.home, '.gemini', 'config', 'hooks.json'), join(io.hubDir, 'auto.log')).on);
+    if (autoIsOn) {
+      const failed = startHeartbeat(io);
+      rows.push(failed === null ? ['✓', 'Heartbeat on (tells the hub every hour that this computer is on)'] : ['!', `Couldn't set up the hourly heartbeat: ${failed}`]);
     }
   }
 

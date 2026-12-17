@@ -410,6 +410,40 @@ describe('hub sync --auto', () => {
     expect(await run(['auto', 'wat'], io)).toBe(1);
   });
 
+  it('auto on starts the hourly heartbeat, status reports it and off stops it', async () => {
+    let crontab = '5 4 * * * backup\n';
+    io.platform = 'linux';
+    io.runSchedule = (cmd, args, input) => {
+      if (cmd === 'crontab' && args[0] === '-l') return { status: 0, stdout: crontab };
+      if (cmd === 'crontab' && args[0] === '-') crontab = input ?? '';
+      return { status: 0, stdout: '' };
+    };
+    const out: string[] = [];
+    io.out = (l) => out.push(l);
+    await run(['auto', 'on'], io);
+    expect(out).toContain('Every hour, hub also tells the hub this computer is on, so the dashboard can tell idle from switched off.');
+    out.length = 0;
+    await run(['auto', 'status'], io);
+    expect(out).toContain('Heartbeat: every hour.');
+    await run(['auto', 'off'], io);
+    expect(crontab).toBe('5 4 * * * backup\n');
+    out.length = 0;
+    await run(['auto', 'status'], io);
+    expect(out).toContain('Heartbeat: off.');
+  });
+
+  it('auto on still turns sync on when the heartbeat cannot be set up, and says so', async () => {
+    io.platform = 'linux';
+    io.runSchedule = () => ({ status: null, stdout: '', error: new Error('spawnSync crontab ENOENT') });
+    const out: string[] = [];
+    const err: string[] = [];
+    io.out = (l) => out.push(l);
+    io.err = (l) => err.push(l);
+    expect(await run(['auto', 'on'], io)).toBe(0);
+    expect(out[0]).toMatch(/^Automatic sync is on\./);
+    expect(err).toEqual(["Couldn't set up the hourly heartbeat (Couldn't run crontab: spawnSync crontab ENOENT). Automatic sync still works."]);
+  });
+
   it('prints {} when sync --auto --hook antigravity runs', async () => {
     const out: string[] = [];
     io.out = (l) => out.push(l);
