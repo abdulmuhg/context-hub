@@ -542,6 +542,25 @@ describe('hub status and usage', () => {
   });
 });
 
+describe('hub ping', () => {
+  it('tells the hub this computer is on', async () => {
+    await run(['init', '--url', 'https://hub.example.com', '--token', 'tok'], io);
+    requests = [];
+    out = [];
+    expect(await run(['ping'], io)).toBe(0);
+    expect(requests).toEqual([{ method: 'POST', url: 'https://hub.example.com/api/heartbeat' }]);
+    expect(out).toEqual(['The hub knows this computer is on.']);
+  });
+
+  it('fails when the hub turns it away', async () => {
+    await run(['init', '--url', 'https://hub.example.com', '--token', 'tok'], io);
+    io.fetchImpl = async () => new Response('{"error":"nope"}', { status: 403 });
+    out = [];
+    expect(await run(['ping'], io)).toBe(1);
+    expect(out).toEqual([]);
+  });
+});
+
 describe('hub sync: reporting the run', () => {
   it('still exits 0 and prints one line when the report cannot be sent', async () => {
     await run(['init', '--url', 'https://hub.example.com', '--token', 'tok'], io);

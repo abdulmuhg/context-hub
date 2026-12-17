@@ -38,7 +38,8 @@ import { NO_CHECKOUT } from './git-check.js';
 import type { CommandRunner } from './git-facts.js';
 import { applyOverrides, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
 import { listProjects, runSync, type ProjectRow, type SyncProgress, type SyncReport } from './sync.js';
-import { deleteRemote, exchangeDeviceCode, getStatus, requestConnectCode, type Remote } from './upload.js';
+import { deleteRemote, exchangeDeviceCode, getStatus, requestConnectCode, sendHeartbeat, type Remote } from './upload.js';
+import { heartbeatOff, heartbeatOn, heartbeatScheduled, type ScheduleEnv, type ScheduleRunner } from './schedule.js';
 
 export interface Io {
   home: string;
@@ -74,6 +75,9 @@ export interface Io {
   sleep?: (ms: number) => Promise<void>;
   /** The clock for the sync lock. Left out, the real time. Tests pass a fake. */
   now?: () => Date;
+  /** For the hourly heartbeat that `hub auto` sets up: the OS, and a runner for schtasks, launchctl or crontab. Tests pass fakes. */
+  platform?: NodeJS.Platform;
+  runSchedule?: ScheduleRunner;
 }
 
 /** Starts `hub sync --auto-child` detached, so the caller is never delayed. */
@@ -91,7 +95,8 @@ const USAGE = `Usage: hub <command>
 
   login [--url URL] [--name NAME]      connect this computer with a code from the dashboard
   sync                                 upload your tracked projects (asks about new ones)
-  auto on | off | status               sync automatically when a Claude Code or Antigravity session ends
+  auto on | off | status               sync automatically when a Claude Code or Antigravity session ends,
+                                       and tell the hub every hour that this computer is on
   doctor                               check that this computer is set up and connected
   setup --url URL [--code CODE]        set up this computer (run by the installer)
 
@@ -109,6 +114,7 @@ Advanced:
   resummarize [<project>] [--all] [--model-not ID]   rewrite older summaries with this computer's model
   forget <project> | forget --session <source>:<id>
   status                               ask the server for its status
+  ping                                 tell the hub this computer is on (what the hourly heartbeat runs)
   connect                              get a one-time code to sign claude.ai in to the hub
   install-commands [--dir PATH]        write Claude Code commands and Antigravity skills
   personal add <label> | list | remove <label> | level <card|list|label> <level>
@@ -380,6 +386,20 @@ function bundleOf(io: Io): string {
   return io.bundlePath ?? resolve(process.argv[1] ?? '');
 }
 
+export function scheduleEnv(io: Io): ScheduleEnv {
+  return { platform: io.platform ?? process.platform, home: io.home, hubDir: io.hubDir, ...(io.runSchedule ? { run: io.runSchedule } : {}) };
+}
+
+/** Sets up the hourly heartbeat. Returns null when it is on, or what went wrong. */
+export function startHeartbeat(io: Io): string | null {
+  try {
+    heartbeatOn(scheduleEnv(io), io.execPath ?? process.execPath, bundleOf(io));
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 function autoCase(io: Io, sub: string | undefined): number {
   const settings = join(io.home, '.claude', 'settings.json');
   const agyHooks = join(io.home, '.gemini', 'config', 'hooks.json');
@@ -392,13 +412,17 @@ function autoCase(io: Io, sub: string | undefined): number {
     const anyChanged = changed || agyChanged;
     const tools = hasAgy ? 'Claude Code or Antigravity' : 'Claude Code';
     io.out(anyChanged ? `Automatic sync is on. When a ${tools} session ends, hub syncs your tracked projects in the background.` : 'Automatic sync was already on.');
+    const failed = startHeartbeat(io);
+    if (failed === null) io.out('Every hour, hub also tells the hub this computer is on, so the dashboard can tell idle from switched off.');
+    else io.err(`Couldn't set up the hourly heartbeat (${failed}). Automatic sync still works.`);
     io.out(`Log: ${log}`);
     return 0;
   }
   if (sub === 'off') {
     const { removed } = autoOff(settings);
     const agyRemoved = existsSync(agyHooks) ? antigravityAutoOff(agyHooks).removed : 0;
-    io.out(removed + agyRemoved > 0 ? 'Automatic sync is off.' : 'Automatic sync was not on.');
+    const beat = heartbeatOff(scheduleEnv(io));
+    io.out(removed + agyRemoved > 0 || beat ? 'Automatic sync is off.' : 'Automatic sync was not on.');
     return 0;
   }
   if (sub === 'status') {
@@ -410,6 +434,7 @@ function autoCase(io: Io, sub: string | undefined): number {
       const enabled = [claude.on && 'Claude Code', agy.on && 'Antigravity'].filter(Boolean).join(', ');
       io.out(`Hooks: ${enabled}`);
     }
+    io.out(heartbeatScheduled(scheduleEnv(io)) ? 'Heartbeat: every hour.' : 'Heartbeat: off.');
     const lastLine = claude.lastLine ?? agy.lastLine;
     io.out(lastLine ? `Last run: ${lastLine}` : 'No automatic run yet.');
     return 0;
@@ -640,6 +665,11 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
       if (pages.length > 0) io.out(`${plural(pages.length, 'project page')} waiting for an update: ${pages.join(', ')}`);
       const owed = status.summaries_owed ?? 0;
       if (owed > 0) io.out(`${owed} ${owed === 1 ? 'summary' : 'summaries'} owed after re-cleaning`);
+      return 0;
+    }
+    case 'ping': {
+      await sendHeartbeat(remote(io));
+      io.out('The hub knows this computer is on.');
       return 0;
     }
     case 'resummarize': {

@@ -132,6 +132,11 @@ export async function reportSyncRun(
   await send({ ...remote, timeoutMs: 10_000 }, 'POST', '/api/sync-runs', gz(r));
 }
 
+/** Tells the hub this computer is switched on, with or without anything to upload. Gives up after 10 seconds. */
+export async function sendHeartbeat(remote: Remote): Promise<void> {
+  await send({ ...remote, timeoutMs: 10_000 }, 'POST', '/api/heartbeat');
+}
+
 /** Swaps a one-time device code from the dashboard for an upload token. Needs no credential. */
 export async function exchangeDeviceCode(
   url: string,
