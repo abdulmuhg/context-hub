@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PageviewCapture } from '../analytics.js';
 import type { Db } from '../db.js';
 import type { AuthLimiter } from '../ratelimit.js';
-import { consumeConnectCode, createConnectCode, revokeGrant } from '../oauth/store.js';
+import { consumeConnectCode, createConnectCode, renameGrant, revokeGrant } from '../oauth/store.js';
 import { markComputer } from '../devices.js';
 import { revokeToken } from '../tokens.js';
 import { addToWaitlist, normalizeEmail } from '../waitlist.js';
@@ -19,6 +19,7 @@ import {
   findDisconnectTarget,
   markNotFoundPage,
   overviewPage,
+  renameNotFoundPage,
   parseActivityQuery,
   projectNotFoundPage,
   projectPage,
@@ -88,7 +89,7 @@ function projectKeyFrom(path: string): string | null {
 }
 
 /** The POST forms the dashboard owns. `/sign-ins/disconnect` is Task 8's; it is listed so no POST path is ambiguous. */
-const ACTIONS = new Set(['/logout', '/sign-ins/disconnect', '/sign-ins/code', '/sign-ins/mark']);
+const ACTIONS = new Set(['/logout', '/sign-ins/disconnect', '/sign-ins/code', '/sign-ins/mark', '/sign-ins/rename']);
 
 /** LANDING: unset, empty or `off` is off, `on` is on, anything else is a mistake worth stopping for. */
 export function parseLanding(raw: string | undefined): boolean {
@@ -207,6 +208,14 @@ function mark(res: ServerResponse, form: URLSearchParams, session: WebSession, c
   redirectTo(res, '/computers');
 }
 
+/** Names a connected Claude app, or clears its name with an empty one. An id naming no live connection is a 404 that changes nothing. */
+function rename(res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
+  const raw = form.get('id') ?? '';
+  const ok = /^\d{1,15}$/.test(raw) && renameGrant(ctx.db, Number(raw), form.get('label') ?? '');
+  if (!ok) return sendDocument(res, 404, renameNotFoundPage(session.csrf));
+  redirectTo(res, '/sign-ins');
+}
+
 /** Issues a one-time code of the asked purpose and shows it once; any other purpose is a 400 and stores nothing. */
 function issueCode(req: IncomingMessage, res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
   const purpose = form.get('purpose');
@@ -263,6 +272,10 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     }
     if (path === '/sign-ins/code') {
       issueCode(req, res, form, session, ctx);
+      return true;
+    }
+    if (path === '/sign-ins/rename') {
+      rename(res, form, session, ctx);
       return true;
     }
     return false;

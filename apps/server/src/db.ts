@@ -289,6 +289,12 @@ const MIGRATIONS: string[] = [
   ALTER TABLE tokens ADD COLUMN mark TEXT CHECK (mark IN ('away', 'retired'));
   ALTER TABLE tokens ADD COLUMN marked_at TEXT;
   `,
+  `
+  -- The owner's own name for a connection (shown in the activity log in place of the app's name),
+  -- and what the app last said it was when it started an MCP session.
+  ALTER TABLE oauth_grants ADD COLUMN label TEXT;
+  ALTER TABLE oauth_grants ADD COLUMN client_info TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
