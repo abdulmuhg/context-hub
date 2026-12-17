@@ -188,6 +188,9 @@ tbody tr:last-child td { border-bottom: 0; }
 th:first-child, td:first-child { padding-left: 0; }
 th:last-child, td:last-child { padding-right: 0; }
 td.name { font-weight: 500; }
+.rename { display: flex; gap: 6px; margin-top: 6px; font-weight: 400; }
+.rename input[type="text"] { min-width: 0; width: 180px; padding: 4px 8px; font-size: 13px; }
+.rename button { padding: 4px 10px; font-size: 13px; }
 td .sub { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; margin-top: 2px; }
 td .sub.mono { font-size: 12px; }
 .table-wrap { overflow-x: auto; }
@@ -317,6 +320,15 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
   border-top: 1px solid var(--hairline);
 }
 .feed-day + .feed-row { border-top: 0; }
+.feed-burst { border-top: 1px solid var(--hairline); }
+.feed-day + .feed-burst { border-top: 0; }
+.feed-burst summary.feed-row { border-top: 0; cursor: pointer; list-style: none; }
+.feed-burst summary.feed-row::-webkit-details-marker { display: none; }
+.feed-burst summary .feed-what b::after { content: " \\25b8"; color: var(--muted); font-weight: 400; }
+.feed-burst details[open] summary .feed-what b::after { content: " \\25be"; }
+.feed-inner { margin: 0 0 8px 34px; padding-left: 12px; border-left: 2px solid var(--hairline); }
+.feed-inner .feed-row { padding: 6px 0; }
+.feed-inner .feed-row:first-child { border-top: 0; }
 .feed-time { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); }
 .feed-dir { align-self: center; display: inline-flex; }
 .feed-dir svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -497,6 +509,7 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
   .feed-time { grid-area: time; }
   .feed-project { grid-area: meta; font-size: 12.5px; color: var(--muted); }
   .feed-by { display: none; }
+  .feed-inner { margin-left: 8px; padding-left: 8px; }
   .project-pick select, .picker-button { max-width: 150px; }
   .picker-pop { right: auto; left: 0; }
   .toolbar input { min-width: 0; width: 100%; }
@@ -609,7 +622,12 @@ const JS = `(function () {
       var feed = feeds[i];
       var old = feed.querySelectorAll('.feed-day');
       for (var j = 0; j < old.length; j++) feed.removeChild(old[j]);
-      var rows = feed.querySelectorAll('.feed-row');
+      // Only the feed's own lines: a burst's inner lines sit under the burst's heading.
+      var rows = [];
+      for (var c = 0; c < feed.children.length; c++) {
+        var line = feed.children[c];
+        if (line.classList.contains('feed-row') || line.classList.contains('feed-burst')) rows.push(line);
+      }
       var last = '';
       for (var k = 0; k < rows.length; k++) {
         var tag = rows[k].querySelector('time[datetime]');

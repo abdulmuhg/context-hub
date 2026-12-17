@@ -38,9 +38,10 @@ function lastSynced(db: Db): string | null {
   return (db.prepare('SELECT MAX(synced_at) AS t FROM sessions').get() as { t: string | null }).t;
 }
 
-function unknownProject(input: string, candidates: string[]): ToolResult {
+function unknownProject(input: string, candidates: string[], canStart = false): ToolResult {
   const why = candidates.length === 0 ? 'The hub holds no projects yet.' : 'Pass one of the candidate keys.';
-  return fail(`No single project matches "${input}". ${why}`, { candidates });
+  const start = canStart ? ' To start a project for a repository the hub does not hold yet, pass its key, for example github.com/owner/repo.' : '';
+  return fail(`No single project matches "${input}". ${why}${start}`, { candidates });
 }
 
 /** How many project names a tool description lists. */
@@ -163,9 +164,11 @@ export function buildMcpServer(db: Db, caller: McpCaller = { canSave: false, act
     server.registerTool(
       'save_note',
       {
-        description: `Save a short note into one of the user's existing projects, so it is there in later sessions in any tool. Use only when the user asks to save, remember or record something. Save it to the project the user names; a project can share its name with this hub, so "save to context-hub" means the project called context-hub. If the user names no project, or the name could mean more than one, ask which project before saving. Never include passwords, keys, card numbers or phone numbers. Projects: ${names}.`,
+        description: `Save a short note into one of the user's projects, so it is there in later sessions in any tool. Use only when the user asks to save, remember or record something. Save it to the project the user names; a project can share its name with this hub, so "save to context-hub" means the project called context-hub. If the note is about a repository the hub does not hold yet, pass the repository's key (for example github.com/owner/repo) to start its project, rather than filing the note under another project. If the user names no project, or the name could mean more than one, ask which project before saving. Never include passwords, keys, card numbers or phone numbers. Projects: ${names}.`,
         inputSchema: {
-          project: z.string().describe('An existing project key or name. A note never creates a project.'),
+          project: z
+            .string()
+            .describe('An existing project key or name, or a repository key such as github.com/owner/repo to start a project for it. A plain name never creates a project.'),
           title: z.string().describe('A short line naming what this note is about'),
           text: z.string().describe('The note itself'),
         },
@@ -173,16 +176,31 @@ export function buildMcpServer(db: Db, caller: McpCaller = { canSave: false, act
       async ({ project, title, text }) => {
         const result = saveNote(db, { project, title, text }, new Date().toISOString());
         if (!result.ok) {
-          if (result.error === 'unknown_project') return unknownProject(project, result.candidates);
+          if (result.error === 'unknown_project') return unknownProject(project, result.candidates, true);
           return fail(result.message);
         }
         record({ direction: 'in', action: 'note', projectKey: result.project, sessionRef: result.session_id, detail: result.title.slice(0, 100) });
-        return ok({ saved: true, session_id: result.session_id, project: result.project, duplicate: result.duplicate });
+        return ok({ saved: true, session_id: result.session_id, project: result.project, duplicate: result.duplicate, created_project: result.created });
       },
     );
   }
 
   return server;
+}
+
+/**
+ * What an app says it is when it starts an MCP session (the initialize request's clientInfo), as
+ * "name version", or null for any other request. Apps that share one sign-in can still say different things.
+ */
+export function clientInfoOf(body: unknown): string | null {
+  const first = Array.isArray(body) ? body[0] : body;
+  if (typeof first !== 'object' || first === null) return null;
+  const msg = first as { method?: unknown; params?: { clientInfo?: { name?: unknown; version?: unknown } } };
+  if (msg.method !== 'initialize') return null;
+  const name = msg.params?.clientInfo?.name;
+  if (typeof name !== 'string' || name.trim() === '') return null;
+  const version = msg.params?.clientInfo?.version;
+  return typeof version === 'string' && version.trim() !== '' ? `${name.trim()} ${version.trim()}` : name.trim();
 }
 
 /** Stateless: a fresh server and transport per request, closed when the response ends. */

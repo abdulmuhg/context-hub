@@ -97,6 +97,10 @@ export interface GrantRow {
   id: number;
   clientId: string;
   clientName: string;
+  /** The owner's name for this connection, or null to go by the app's name. */
+  label: string | null;
+  /** What the app last said it was (MCP clientInfo name and version), or null if it never said. */
+  clientInfo: string | null;
   scopes: HubScope[];
   createdAt: string;
   lastUsedAt: string | null;
@@ -122,16 +126,36 @@ export function listGrants(db: Db): GrantRow[] {
     created_at: string;
     last_used_at: string | null;
     revoked_at: string | null;
+    label: string | null;
+    client_info: string | null;
   }[];
   return rows.map((r) => ({
     id: r.id,
     clientId: r.client_id,
     clientName: r.client_name,
+    label: r.label,
+    clientInfo: r.client_info,
     scopes: parseScopes(r.scopes),
     createdAt: r.created_at,
     lastUsedAt: r.last_used_at,
     revokedAt: r.revoked_at,
   }));
+}
+
+/** The longest name the owner can give a connection. */
+export const GRANT_LABEL_MAX = 40;
+
+/** Names a live connection; an empty name goes back to the app's own. False when there is no such live grant. */
+export function renameGrant(db: Db, id: number, label: string): boolean {
+  const name = label.trim().slice(0, GRANT_LABEL_MAX);
+  return (
+    db.prepare('UPDATE oauth_grants SET label = ? WHERE id = ? AND revoked_at IS NULL').run(name === '' ? null : name, id).changes === 1
+  );
+}
+
+/** Keeps what the app said it was when it started an MCP session, cut to a short line. */
+export function noteClientInfo(db: Db, grantId: number, info: string): void {
+  db.prepare('UPDATE oauth_grants SET client_info = ? WHERE id = ?').run(info.slice(0, 100), grantId);
 }
 
 export function revokeGrant(db: Db, id: number, now: string): boolean {
@@ -214,7 +238,7 @@ export interface TokenRecord {
   expiresAt: string;
   replacedAt: string | null;
   replacedBy: string | null;
-  grant: { scopes: HubScope[]; clientId: string; clientName: string; revokedAt: string | null };
+  grant: { scopes: HubScope[]; clientId: string; clientName: string; label: string | null; revokedAt: string | null };
 }
 
 function insertToken(
@@ -257,7 +281,7 @@ export function findToken(db: Db, token: string): TokenRecord | null {
   const r = db
     .prepare(
       `SELECT t.hash, t.grant_id, t.kind, t.expires_at, t.replaced_at, t.replaced_by,
-              g.scopes, g.client_id, g.client_name, g.revoked_at
+              g.scopes, g.client_id, g.client_name, g.label, g.revoked_at
        FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.hash = ?`,
     )
     .get(sha256(token)) as
@@ -271,6 +295,7 @@ export function findToken(db: Db, token: string): TokenRecord | null {
         scopes: string;
         client_id: string;
         client_name: string;
+        label: string | null;
         revoked_at: string | null;
       }
     | undefined;
@@ -282,7 +307,7 @@ export function findToken(db: Db, token: string): TokenRecord | null {
     expiresAt: r.expires_at,
     replacedAt: r.replaced_at,
     replacedBy: r.replaced_by,
-    grant: { scopes: parseScopes(r.scopes), clientId: r.client_id, clientName: r.client_name, revokedAt: r.revoked_at },
+    grant: { scopes: parseScopes(r.scopes), clientId: r.client_id, clientName: r.client_name, label: r.label, revokedAt: r.revoked_at },
   };
 }
 
