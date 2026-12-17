@@ -99,6 +99,35 @@ export function activityProjects(db: Db): string[] {
   ).map((r) => r.k);
 }
 
+/** One UTC day of the log: what was saved into the hub and what was read out of it. */
+export interface ActivityDay {
+  day: string;
+  saved: number;
+  read: number;
+}
+
+/**
+ * Saved and read events per UTC day for the last `days` days, oldest first, with 0 for quiet days. Sync runs
+ * are left out: a computer reports one whether or not it saved anything.
+ */
+export function dailyActivity(db: Db, now: string, days: number, projectKey?: string): ActivityDay[] {
+  const d = new Date(now);
+  const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const from = new Date(today - (days - 1) * 86_400_000).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT substr(at, 1, 10) AS day, SUM(direction = 'in') AS saved, SUM(direction = 'out') AS read
+       FROM activity WHERE action <> 'sync' AND at >= ? AND (? IS NULL OR project_key = ?) GROUP BY day`,
+    )
+    .all(from, projectKey ?? null, projectKey ?? null) as ActivityDay[];
+  const byDay = new Map(rows.map((r) => [r.day, r]));
+  return Array.from({ length: days }, (_, i) => {
+    const day = new Date(Date.parse(from) + i * 86_400_000).toISOString().slice(0, 10);
+    const r = byDay.get(day);
+    return { day, saved: r?.saved ?? 0, read: r?.read ?? 0 };
+  });
+}
+
 export function forgetActivityForSession(db: Db, sessionRef: string): void {
   db.prepare('DELETE FROM activity WHERE session_ref = ?').run(sessionRef);
 }

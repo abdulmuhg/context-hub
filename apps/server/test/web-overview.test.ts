@@ -81,7 +81,7 @@ afterEach(async () => {
 });
 
 /** Signs in and fetches the Overview page's HTML. */
-async function overview(): Promise<string> {
+async function overview(path = '/'): Promise<string> {
   const { code } = createConnectCode(db, clock.toISOString());
   const login = await fetch(url + '/login', {
     method: 'POST',
@@ -90,7 +90,7 @@ async function overview(): Promise<string> {
     body: new URLSearchParams({ code }),
   });
   const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!;
-  const res = await fetch(url + '/', { headers: { Cookie: cookie } });
+  const res = await fetch(url + path, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
   return res.text();
 }
@@ -103,6 +103,7 @@ describe('the Feed page', () => {
     expect(html).toContain('<li class="pill ok"><span class="dot" aria-hidden="true"></span>Healthy</li>');
     expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
+    expect(html).not.toContain('id="notifications"');
     // One project, one session, the run the collector reported and the backup.
     expect(html).toContain('1 session &middot; 1 project');
     expect(html).toMatch(/Sync <time datetime="[^"]+" data-time="ago">/);
@@ -149,14 +150,16 @@ describe('the Feed page', () => {
     expect(html).toContain(`datetime="${ago(HOUR)}"`);
   });
 
-  it('shows the Problems box with one line per problem when something is wrong', async () => {
+  it('lists problems in a Notifications box that stays closed, with the pill pointing at it', async () => {
     const id = addSession('a', 'local:alpha');
     markDigestPending(db, id, ago(HOUR));
     failDigest(db, id, 'the model timed out', clock.toISOString());
     const html = await overview();
-    expect(html).toContain('<a href="#problems"><span class="dot" aria-hidden="true"></span>1 problem</a>');
+    expect(html).toContain('<a href="#notifications"><span class="dot" aria-hidden="true"></span>1 problem</a>');
     expect(html).not.toContain('>Healthy<');
-    expect(html).toContain('<section class="card panel problems" id="problems"><h2>Problems</h2>');
+    expect(html).toContain(
+      '<details class="card panel notifications has-problems" id="notifications"><summary><h2>Notifications</h2><span class="muted">1 problem</span></summary><h3>Problems</h3>',
+    );
     expect(html).toContain('the model timed out');
     expect(html).toContain('claude-code:a');
   });
@@ -172,6 +175,26 @@ describe('the Feed page', () => {
     expect(html).toMatch(/<ul><li>collector-pc, last synced <span class="muted"><time datetime="[^"]+" data-time="inline">/);
     // The line links to the project it is about.
     expect(html).toContain('<a class="fix" href="/projects/local%3Aalpha">Open project</a>');
+    // Folded to the project's name and how long ago, with the full text under it.
+    expect(html).toMatch(
+      /<details class="issue"><summary><span class="issue-title">alpha page is out of date<\/span> <span class="muted"><time datetime="[^"]+" data-time="ago">[^<]+<\/time><\/span><\/summary><div class="issue-body"><p>The project page/,
+    );
+  });
+
+  it('draws saved and read per day above the feed, following the project filter', async () => {
+    const at = (h: number) => new Date(START.getTime() - h * HOUR).toISOString();
+    const log = (direction: 'in' | 'out', action: 'note' | 'search' | 'sync', projectKey: string | null, h: number) =>
+      logActivity(db, { direction, action, projectKey, sessionRef: null, actor: 'claude.ai', detail: null }, at(h));
+    log('in', 'note', 'local:alpha', 1);
+    log('out', 'search', 'local:alpha', 2);
+    log('out', 'search', 'local:beta', 3);
+    log('in', 'sync', null, 4);
+    const html = await overview();
+    expect(html).toContain('<b>1</b> saved <span class="key out"></span><b>2</b> read <span class="muted">in the last 30 days</span>');
+    expect(html).toContain('<p class="chart-axis"><span>Sep 21</span><span>Today</span></p>');
+    expect(html.match(/<g><title>/g)).toHaveLength(30);
+    const one = await overview('/?project=local%3Abeta');
+    expect(one).toContain('<b>0</b> saved <span class="key out"></span><b>1</b> read <span class="muted">in the last 30 days for beta</span>');
   });
 
   it('lists pages that wait on an away computer under that computer and stays healthy', async () => {
@@ -189,10 +212,12 @@ describe('the Feed page', () => {
     expect(html).toContain('<li class="pill warn"><a href="/computers"><span class="dot" aria-hidden="true"></span>1 computer away</a></li>');
     expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
-    expect(html).toContain('<h2>Away computers</h2>');
+    expect(html).toContain(
+      '<details class="card panel notifications" id="notifications"><summary><h2>Notifications</h2><span class="muted">1 away</span></summary><h3>Away computers</h3>',
+    );
     expect(html).toContain('PC is away: 1 project page waits for its next sync. Last synced');
-    expect(html).toContain('<li>local:alpha, behind since');
-    expect(html).toContain('Mark it away or retired on <a href="/computers">Computers</a>');
+    expect(html).toContain('<summary><span class="issue-title">PC is away, 1 page waits</span></summary>');
+    expect(html).toContain('<li>alpha, behind since');
     // The side panel lists the computer as away.
     expect(html).toMatch(/<li><span class="dot warn" aria-hidden="true"><\/span><span class="name">PC<\/span><span class="muted">away &middot; <time/);
   });
@@ -209,9 +234,9 @@ describe('the Feed page', () => {
     const html = await overview();
     expect(html).toContain('>Healthy</li>');
     expect(html).not.toContain('computer away');
-    expect(html).toContain('<h2>Away computers</h2>');
+    expect(html).toContain('<summary><h2>Notifications</h2><span class="muted">1 retired</span></summary><h3>Away computers</h3>');
     expect(html).toContain('PC is retired: 1 project page hidden until it syncs again.');
-    expect(html).not.toContain('local:alpha, behind since');
+    expect(html).not.toContain('alpha, behind since');
   });
 
   it('marks a refused summary as a notice and stays healthy', async () => {
@@ -223,6 +248,7 @@ describe('the Feed page', () => {
     expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
     expect(html).toContain('1 summary refused');
+    expect(html).toContain('<summary><h2>Notifications</h2><span class="muted">1 notice</span></summary><h3>Notices</h3>');
     expect(html).toContain("won't be retried until the session changes");
     expect(html).toContain('the transcript holds secrets');
   });

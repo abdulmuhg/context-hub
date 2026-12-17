@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { openDb } from '../src/db.js';
 import { createToken } from '../src/tokens.js';
 import {
+  dailyActivity,
   forgetActivityForProject,
   forgetActivityForSession,
   latestSyncRun,
@@ -68,6 +69,23 @@ describe('activity log', () => {
     logActivity(db, entry({ projectKey: 'local:b', detail: 'b1' }), '2026-10-20T03:00:00.000Z');
     forgetActivityForProject(db, 'local:a');
     expect(listActivity(db, { limit: 10, offset: 0 }).map((r) => r.detail)).toEqual(['b1']);
+  });
+});
+
+describe('daily activity', () => {
+  it('counts saved and read per UTC day, oldest first, leaving out sync runs', () => {
+    const db = openDb(':memory:');
+    logActivity(db, entry({ direction: 'in', action: 'note', projectKey: 'local:a' }), '2026-10-18T23:30:00.000Z');
+    logActivity(db, entry({ projectKey: 'local:a' }), '2026-10-20T01:00:00.000Z');
+    logActivity(db, entry({ projectKey: 'local:b' }), '2026-10-20T02:00:00.000Z');
+    logActivity(db, entry({ direction: 'in', action: 'sync' }), '2026-10-20T03:00:00.000Z');
+    const now = '2026-10-20T12:00:00.000Z';
+    expect(dailyActivity(db, now, 3)).toEqual([
+      { day: '2026-10-18', saved: 1, read: 0 },
+      { day: '2026-10-19', saved: 0, read: 0 },
+      { day: '2026-10-20', saved: 0, read: 2 },
+    ]);
+    expect(dailyActivity(db, now, 1, 'local:b')).toEqual([{ day: '2026-10-20', saved: 0, read: 1 }]);
   });
 });
 

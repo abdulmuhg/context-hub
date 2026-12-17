@@ -1,6 +1,7 @@
 import { latestSyncRun, projectUploaders, type SyncRun } from '../activity.js';
 import type { Db } from '../db.js';
 import { pagesBehind } from '../digest-store.js';
+import { projectName } from '../store.js';
 import { readBackupStatus, type BackupStatus } from './backup-status.js';
 import { addDays, budgetReached, formatUsd, spendBetween, utcDayStart, type Spend } from '../usage.js';
 import type { WebConfig } from './routes.js';
@@ -8,6 +9,8 @@ import type { WebConfig } from './routes.js';
 /** One line in the Problems box, or in the notices below it. `at` is a time to show after the text. */
 export interface Problem {
   kind: string;
+  /** A few words for the folded line in a panel; the text and details open under it. */
+  title?: string;
   text: string;
   /** The session id or project key the line is about, where there is one. */
   ref?: string;
@@ -146,18 +149,25 @@ const joinNames = (names: string[]): string => (names.length === 1 ? names[0]! :
 function awayLine(computers: Computer[], pages: { text: string; at?: string }[], quietOf: (c: Computer) => Quiet | null): Problem {
   const one = computers.length === 1;
   const count = `${pages.length} project page${pages.length === 1 ? '' : 's'} wait${pages.length === 1 ? 's' : ''} for ${one ? 'its next sync' : 'the next sync of any of them'}.`;
+  const waits = `${pages.length} page${pages.length === 1 ? ' waits' : 's wait'}`;
   const base = { kind: 'computer-away', details: pages };
   if (!one) {
     const latest = computers.map((c) => c.lastSync).reduce(later, null);
-    const text = `${joinNames(computers.map((c) => c.label))} are away: ${count}`;
-    return latest === null ? { ...base, text } : { ...base, text: `${text} Latest sync`, at: latest };
+    const names = joinNames(computers.map((c) => c.label));
+    const text = `${names} are away: ${count}`;
+    const title = `${names} are away, ${waits}`;
+    return latest === null ? { ...base, title, text } : { ...base, title, text: `${text} Latest sync`, at: latest };
   }
   const c = computers[0]!;
   const q = quietOf(c);
-  if (q === 'off') return { ...base, text: `${c.label} is switched off: ${count} Last seen`, at: later(c.heartbeat, c.lastSync) as string };
+  if (q === 'off') {
+    return { ...base, title: `${c.label} is off, ${waits}`, text: `${c.label} is switched off: ${count} Last seen`, at: later(c.heartbeat, c.lastSync) as string };
+  }
   const state = q === 'marked' ? 'is marked away' : q === 'idle' ? 'is on but has not synced for a day' : 'is away';
+  const short = q === 'marked' ? 'is marked away' : q === 'idle' ? 'is not syncing' : 'is away';
+  const title = `${c.label} ${short}, ${waits}`;
   const text = `${c.label} ${state}: ${count}`;
-  return c.lastSync === null ? { ...base, text } : { ...base, text: `${text} Last synced`, at: c.lastSync };
+  return c.lastSync === null ? { ...base, title, text } : { ...base, title, text: `${text} Last synced`, at: c.lastSync };
 }
 
 /**
@@ -259,7 +269,7 @@ export function computeHealth(db: Db, cfg: WebConfig, now: string): Health {
         continue;
       }
       const group = waiting.get(keyOf(shown)) ?? { computers: shown, pages: [] };
-      const text = skip === undefined ? page.key : `${page.key}: ${left}`;
+      const text = skip === undefined ? projectName(page.key) : `${projectName(page.key)}: ${left}`;
       const behind = skip === undefined ? ', behind since' : ' Behind since';
       group.pages.push(page.since === null ? { text } : { text: `${text}${behind}`, at: page.since });
       waiting.set(keyOf(shown), group);
@@ -275,6 +285,7 @@ export function computeHealth(db: Db, cfg: WebConfig, now: string): Health {
           : `The project page for ${page.key} is waiting for the next sync of ${named.length === 1 ? 'the computer' : 'one of the computers'} that upload${named.length === 1 ? 's' : ''} its sessions.`;
     problems.push({
       kind: 'pages-behind',
+      title: `${projectName(page.key)} page is out of date`,
       ref: page.key,
       ...(page.since === null ? { text: why } : { text: `${why} Behind since`, at: page.since }),
       ...(named.length === 0

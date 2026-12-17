@@ -302,8 +302,37 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .panel-foot { margin: 10px 0 0; color: var(--muted); }
 .panel-foot a { color: var(--ink); }
 .big { font-size: 20px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
-.problems { border-color: var(--danger); }
-.problems h2 { color: var(--danger); }
+.issues { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.issues > li > ul { padding-left: 1.2em; }
+details.issue summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; list-style: none; }
+details.issue summary::-webkit-details-marker { display: none; }
+details.issue summary::before { content: "\\25b8"; color: var(--muted); font-size: 11px; flex: none; }
+details.issue[open] summary::before { content: "\\25be"; }
+.issue-title { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.issue summary .muted { margin-left: auto; white-space: nowrap; font-size: 12.5px; }
+.issue-body { margin: 6px 0 4px 19px; color: var(--muted); font-size: 13px; }
+.issue-body p { margin: 0 0 4px; }
+.issue-body ul { padding-left: 1.1em; margin: 0; }
+.chart { margin: 4px 0 8px; }
+.chart-totals { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13px; }
+.chart-totals .key { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.chart-totals .key.in { background: var(--success); }
+.chart-totals .key.out { background: var(--read); margin-left: 8px; }
+.chart-totals .muted { margin-left: 4px; }
+.stack { display: block; width: 100%; height: 72px; }
+.stack rect.in { fill: var(--success); }
+.stack rect.out { fill: var(--read); }
+.stack rect.zero { fill: var(--bar); }
+.chart-axis { display: flex; justify-content: space-between; margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.notifications > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; list-style: none; }
+.notifications > summary::-webkit-details-marker { display: none; }
+.notifications > summary h2 { margin: 0; }
+.notifications > summary .muted { margin-left: auto; font-size: 12.5px; }
+.notifications > summary::after { content: "\\25be"; color: var(--muted); font-size: 11px; }
+.notifications[open] > summary::after { content: "\\25b4"; }
+.notifications.has-problems > summary .muted { color: var(--danger); }
+.notifications h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 14px 0 6px; }
+.notifications ul.notices { padding-left: 1.2em; }
 .fix { font-weight: 500; white-space: nowrap; }
 .mini { list-style: none; padding: 0; }
 .mini li { display: flex; align-items: center; gap: 8px; }
@@ -357,7 +386,7 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
 @media (max-width: 1023px) {
   .workbench { grid-template-columns: minmax(0, 1fr); }
   .rail { display: contents; }
-  .rail .problems { order: -1; }
+  .rail .notifications { order: -1; }
   .workbench > * { margin: 0; }
   .workbench { gap: 16px; }
 }
@@ -516,6 +545,14 @@ const JS = `(function () {
         root.setAttribute('data-theme', next);
         try { localStorage.setItem('hub-theme', next); } catch (e) { /* not saved */ }
       });
+    }
+    // The status pills point at the closed Notifications box; following one opens it.
+    var box = document.getElementById('notifications');
+    if (box) {
+      var openBox = function () { box.open = true; };
+      if (location.hash === '#notifications') openBox();
+      var toBox = document.querySelectorAll('a[href="#notifications"]');
+      for (var n = 0; n < toBox.length; n++) toBox[n].addEventListener('click', openBox);
     }
     // A project picked in a feed's filter applies at once; without scripting its Show button does it.
     var autos = document.querySelectorAll('form[data-autosubmit] select');
