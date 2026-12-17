@@ -205,6 +205,95 @@ describe('problem rules', () => {
       skip('Claude usage limit reached', ago(2 * DAY));
       expect(computeHealth(db, cfg(), NOW).problems[0]!.text).toMatch(/waiting for the next sync of a computer that tracks it/);
     });
+
+    describe('on computers that are away', () => {
+      const synced = (tokenId: number, at: string) =>
+        db.prepare('INSERT INTO sync_runs(token_id, finished_at, uploaded, unchanged, errors, received_at) VALUES (?, ?, 0, 0, 0, ?)').run(tokenId, at, at);
+      const behind = (project: string) => {
+        const id = addSession(`s-${project}`, project);
+        markDigestPending(db, id, ago(DAY));
+        db.prepare("UPDATE digests SET status = 'ok', text = 'x', saved_seq = 5 WHERE session_id = ?").run(id);
+      };
+
+      it('lists a page that waits only on a computer away for more than a day under that computer, not as a problem', () => {
+        recordUploader(db, 'local:alpha', 7, ago(3 * DAY));
+        synced(7, ago(2 * DAY));
+        const h = computeHealth(db, cfg(), NOW);
+        expect(h.problems).toEqual([]);
+        expect(h.healthy).toBe(true);
+        expect(h.away).toEqual([
+          {
+            kind: 'computer-away',
+            text: 'collector-pc is away: 1 project page waits for its next sync. Last synced',
+            at: ago(2 * DAY),
+            details: [{ text: 'local:alpha, behind since', at: ago(DAY) }],
+          },
+        ]);
+      });
+
+      it('gives one line per away computer, however many pages wait on it', () => {
+        db.prepare("INSERT INTO tokens(id, label, scope, hash, created_at) VALUES (8, 'macbook', 'ingest', 'h8', ?)").run(ago(DAY));
+        for (const project of ['local:beta', 'local:gamma']) behind(project);
+        behind('local:delta');
+        for (const project of ['local:alpha', 'local:beta', 'local:gamma']) recordUploader(db, project, 7, ago(3 * DAY));
+        recordUploader(db, 'local:delta', 8, ago(5 * DAY));
+        synced(7, ago(2 * DAY));
+        synced(8, ago(4 * DAY));
+        const h = computeHealth(db, cfg(), NOW);
+        expect(h.problems).toEqual([]);
+        expect(h.away.map((a) => a.text)).toEqual([
+          'collector-pc is away: 3 project pages wait for its next sync. Last synced',
+          'macbook is away: 1 project page waits for its next sync. Last synced',
+        ]);
+        expect(h.away[0]!.details!.map((d) => d.text)).toEqual([
+          'local:alpha, behind since',
+          'local:beta, behind since',
+          'local:gamma, behind since',
+        ]);
+      });
+
+      it('keeps what an away computer said when it left the page', () => {
+        db.prepare("UPDATE digests SET updated_at = ? WHERE status = 'ok'").run(ago(3 * DAY));
+        synced(7, ago(2 * DAY));
+        skip('Antigravity usage limit reached', ago(2 * DAY));
+        const h = computeHealth(db, cfg(), NOW);
+        expect(h.problems).toEqual([]);
+        expect(h.away[0]!.details).toEqual([
+          { text: 'local:alpha: collector-pc left it at its last sync: Antigravity usage limit reached. Behind since', at: ago(3 * DAY) },
+        ]);
+      });
+
+      it('names every away computer when the page waits on any of them', () => {
+        db.prepare("INSERT INTO tokens(id, label, scope, hash, created_at) VALUES (8, 'macbook', 'ingest', 'h8', ?)").run(ago(DAY));
+        for (const id of [7, 8]) recordUploader(db, 'local:alpha', id, ago(5 * DAY));
+        synced(7, ago(2 * DAY));
+        synced(8, ago(4 * DAY));
+        expect(computeHealth(db, cfg(), NOW).away).toEqual([
+          {
+            kind: 'computer-away',
+            text: 'collector-pc and macbook are away: 1 project page waits for the next sync of any of them. Latest sync',
+            at: ago(2 * DAY),
+            details: [{ text: 'local:alpha, behind since', at: ago(DAY) }],
+          },
+        ]);
+      });
+
+      it('still counts the page as a problem while any computer that writes it synced within the day', () => {
+        db.prepare("INSERT INTO tokens(id, label, scope, hash, created_at) VALUES (8, 'macbook', 'ingest', 'h8', ?)").run(ago(DAY));
+        for (const id of [7, 8]) recordUploader(db, 'local:alpha', id, ago(5 * DAY));
+        synced(7, ago(2 * DAY));
+        synced(8, ago(2 * HOUR));
+        const h = computeHealth(db, cfg(), NOW);
+        expect(kinds(h)).toEqual(['pages-behind']);
+        expect(h.away).toEqual([]);
+      });
+
+      it('still counts a page left by a computer that synced within the day', () => {
+        synced(7, ago(HOUR));
+        skip('Claude usage limit reached', ago(HOUR));
+        expect(kinds(computeHealth(db, cfg(), NOW))).toEqual(['pages-behind']);
+      });
+    });
   });
 
   it('says summaries are backing up when one has been pending for more than an hour', () => {
