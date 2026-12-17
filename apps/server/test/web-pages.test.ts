@@ -281,6 +281,33 @@ describe('the Activity page', () => {
     expect(odd).toContain('alpha 59</span>');
   });
 
+  it('groups the project picker: recent first, the rest by name, scratch last, same names told apart', async () => {
+    // Newest activity first: seven projects, one of them a scratch folder and two called finance-tracker.
+    const keys = [
+      'github.com/abdulmuhg/zeta',
+      'local:scratch-2026-11-19-b47294',
+      'github.com/abdulmuhg/finance-tracker',
+      'local:finance-tracker',
+      JSONROOM,
+      'local:alpha',
+      'local:beta',
+      'local:gamma',
+    ];
+    for (const [i, k] of keys.entries()) log(new Date(START.getTime() - (i + 1) * MINUTE).toISOString(), { projectKey: k });
+    const html = await page('/activity');
+    expect(html).toContain('<select id="feed-project" name="project" data-picker>');
+    const recent = html.slice(html.indexOf('<optgroup label="Recent">'), html.indexOf('<optgroup label="All projects">'));
+    expect(recent.match(/<option /g)).toHaveLength(5);
+    expect(recent.indexOf('>zeta<')).toBeLessThan(recent.indexOf('>jsonroom<'));
+    expect(recent).toContain('<option value="github.com/abdulmuhg/finance-tracker" data-hint="abdulmuhg">finance-tracker (abdulmuhg)</option>');
+    expect(recent).toContain('<option value="local:finance-tracker" data-hint="local">finance-tracker (local)</option>');
+    const rest = html.slice(html.indexOf('<optgroup label="All projects">'), html.indexOf('<optgroup label="Scratch">'));
+    expect(rest).toMatch(/>beta<\/option><option value="local:gamma">gamma</);
+    expect(html).toContain('<optgroup label="Scratch"><option value="local:scratch-2026-11-19-b47294">scratch-2026-11-19-b47294</option></optgroup>');
+    // A name used once carries no hint.
+    expect(html).toContain('<option value="local:beta">beta</option>');
+  });
+
   it('heads the feed with a day heading for each UTC day, for app.js to redraw in local days', async () => {
     log('2026-10-19T23:30:00.000Z', { detail: 'late' });
     log('2026-10-20T00:00:00.000Z', { detail: 'early' });
