@@ -324,8 +324,15 @@ details.issue summary .muted { margin-left: auto; white-space: nowrap; font-size
 .stack rect.out { fill: var(--read); }
 .stack rect.zero { fill: var(--bar); }
 .chart-axis { display: flex; justify-content: space-between; margin: 4px 0 0; color: var(--muted); font-size: 12px; }
-.problems { border-color: var(--danger); }
-.problems h2 { color: var(--danger); }
+.notifications > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; list-style: none; }
+.notifications > summary::-webkit-details-marker { display: none; }
+.notifications > summary h2 { margin: 0; }
+.notifications > summary .muted { margin-left: auto; font-size: 12.5px; }
+.notifications > summary::after { content: "\\25be"; color: var(--muted); font-size: 11px; }
+.notifications[open] > summary::after { content: "\\25b4"; }
+.notifications.has-problems > summary .muted { color: var(--danger); }
+.notifications h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 14px 0 6px; }
+.notifications ul.notices { padding-left: 1.2em; }
 .fix { font-weight: 500; white-space: nowrap; }
 .mini { list-style: none; padding: 0; }
 .mini li { display: flex; align-items: center; gap: 8px; }
@@ -379,7 +386,7 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
 @media (max-width: 1023px) {
   .workbench { grid-template-columns: minmax(0, 1fr); }
   .rail { display: contents; }
-  .rail .problems { order: -1; }
+  .rail .notifications { order: -1; }
   .workbench > * { margin: 0; }
   .workbench { gap: 16px; }
 }
@@ -538,6 +545,14 @@ const JS = `(function () {
         root.setAttribute('data-theme', next);
         try { localStorage.setItem('hub-theme', next); } catch (e) { /* not saved */ }
       });
+    }
+    // The status pills point at the closed Notifications box; following one opens it.
+    var box = document.getElementById('notifications');
+    if (box) {
+      var openBox = function () { box.open = true; };
+      if (location.hash === '#notifications') openBox();
+      var toBox = document.querySelectorAll('a[href="#notifications"]');
+      for (var n = 0; n < toBox.length; n++) toBox[n].addEventListener('click', openBox);
     }
     // A project picked in a feed's filter applies at once; without scripting its Show button does it.
     var autos = document.querySelectorAll('form[data-autosubmit] select');
