@@ -1,4 +1,4 @@
-import { activityProjects, countActivity, listActivity, type Action, type ActivityRow, type Direction } from '../activity.js';
+import { activityProjects, countActivity, dailyActivity, listActivity, type Action, type ActivityDay, type ActivityRow, type Direction } from '../activity.js';
 import { installLines } from '../client-dist.js';
 import type { Db } from '../db.js';
 import type { HubScope } from '../oauth/config.js';
@@ -46,6 +46,20 @@ const timed = (p: { text: string; at?: string }): string =>
 const line = (p: Problem, suffix = ''): string =>
   `<li>${timed(p)}${suffix}${p.details === undefined ? '' : `<ul>${p.details.map((d) => `<li>${timed(d)}</li>`).join('')}</ul>`}</li>`;
 
+/**
+ * A problem or away line folded to its title and how long ago, with its full text, detail lines and fix link
+ * under it. A line with no title is short already and is drawn whole.
+ */
+const issue = (p: Problem, fix = '', when = true): string => {
+  if (p.title === undefined) return line(p, fix);
+  const ago = when && p.at !== undefined ? ` <span class="muted">${timeTag(p.at, 'ago')}</span>` : '';
+  const details = p.details === undefined ? '' : `<ul>${p.details.map((d) => `<li>${timed(d)}</li>`).join('')}</ul>`;
+  return (
+    `<li><details class="issue"><summary><span class="issue-title">${escapeHtml(p.title)}</span>${ago}</summary>` +
+    `<div class="issue-body"><p>${timed(p)}${fix}</p>${details}</div></details></li>`
+  );
+};
+
 /** A status pill: a dot, a label and its value. `tone` is ok, bad or warn; links are trusted. */
 const pill = (text: string, tone = '', href = ''): string => {
   const inner = `<span class="dot" aria-hidden="true"></span>${text}`;
@@ -66,13 +80,13 @@ function pills(h: Health): string {
   const projects = h.cards.projects;
   return (
     `<ul class="pills" aria-label="Status">` +
-    (h.healthy ? pill('Healthy', 'ok') : pill(`${count} problem${count === 1 ? '' : 's'}`, 'bad', '#problems')) +
+    (h.healthy ? pill('Healthy', 'ok') : pill(`${count} problem${count === 1 ? '' : 's'}`, 'bad', '#notifications')) +
     pill(sync === null ? 'No sync yet' : `Sync ${timeTag(sync.finishedAt, 'ago')}`, syncBad ? 'bad' : '') +
     pill(backup === null ? 'No backup yet' : `Backup ${timeTag(backup.finished_at, 'ago')}${offsite}`, backupBad ? 'bad' : '') +
     (awayCount === 0 ? '' : pill(`${awayCount} computer${awayCount === 1 ? '' : 's'} away`, 'warn', '/computers')) +
     (h.notices.length === 0
       ? ''
-      : pill(`${h.notices.length} summar${h.notices.length === 1 ? 'y' : 'ies'} refused`, 'warn', '#notices')) +
+      : pill(`${h.notices.length} summar${h.notices.length === 1 ? 'y' : 'ies'} refused`, 'warn', '#notifications')) +
     pill(`Spend today ${formatUsd(h.cards.spend.today.micro_usd)}`) +
     pill(`${sessions} session${sessions === 1 ? '' : 's'} &middot; ${projects} project${projects === 1 ? '' : 's'}`) +
     `</ul>`
@@ -260,6 +274,48 @@ function bars(values: number[], o: { width: number; height: number; label: strin
   return `<svg class="bars" viewBox="0 0 ${o.width} ${o.height}" role="img" aria-label="${escapeHtml(o.label)}">${rects}</svg>`;
 }
 
+/** How many days the activity chart covers: all the log keeps. */
+const CHART_DAYS = 30;
+
+const shortDay = (day: string): string =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** Saved (green, below) and read (blue, on top) per day, as stacked SVG bars with the totals above them. */
+function activityChart(days: ActivityDay[], project: string | null): string {
+  const width = 600;
+  const height = 64;
+  const gap = 3;
+  const w = (width - gap * (days.length - 1)) / days.length;
+  const max = Math.max(...days.map((d) => d.saved + d.read), 0);
+  const scale = (v: number): number => (max === 0 || v === 0 ? 0 : Math.max(2, Math.round((v / max) * (height - 2))));
+  const groups = days
+    .map((d, i) => {
+      const x = (i * (w + gap)).toFixed(1);
+      const saved = scale(d.saved);
+      const read = scale(d.read);
+      const title = `<title>${escapeHtml(`${shortDay(d.day)}: ${d.saved} saved, ${d.read} read`)}</title>`;
+      if (saved + read === 0) return `<g>${title}<rect x="${x}" y="${height - 1}" width="${w.toFixed(1)}" height="1" class="zero"></rect></g>`;
+      return (
+        `<g>${title}` +
+        (saved === 0 ? '' : `<rect x="${x}" y="${height - saved}" width="${w.toFixed(1)}" height="${saved}" class="in"></rect>`) +
+        (read === 0 ? '' : `<rect x="${x}" y="${height - saved - read}" width="${w.toFixed(1)}" height="${read}" class="out"></rect>`) +
+        `</g>`
+      );
+    })
+    .join('');
+  const saved = days.reduce((n, d) => n + d.saved, 0);
+  const read = days.reduce((n, d) => n + d.read, 0);
+  const scope = project === null ? '' : ` for ${escapeHtml(projectName(project))}`;
+  // Each part of a bar is rounded up to at least 2, so a bar can stand a little above the top; the viewBox leaves room.
+  return (
+    `<div class="chart"><p class="chart-totals"><span class="key in"></span><b>${saved}</b> saved ` +
+    `<span class="key out"></span><b>${read}</b> read <span class="muted">in the last ${days.length} days${scope}</span></p>` +
+    `<svg class="stack" viewBox="0 -4 ${width} ${height + 4}" preserveAspectRatio="none" role="img" ` +
+    `aria-label="Saved and read per day, last ${days.length} days${scope}">${groups}</svg>` +
+    `<p class="chart-axis"><span>${escapeHtml(shortDay(days[0]!.day))}</span><span>Today</span></p></div>`
+  );
+}
+
 const SPEND_DAYS = 14;
 
 function spendPanel(db: Db, h: Health, now: string, limitUsd: number | null): string {
@@ -337,23 +393,31 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
   const projects = activityProjects(db);
   const query = q.project !== null && !projects.includes(q.project) ? { ...q, project: null } : q;
   const rows = listActivity(db, { ...filterOf(query), limit: FEED_ROWS, offset: 0 });
-  const problems =
-    health.problems.length === 0
+  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  const group = (heading: string, items: string[], list = 'issues'): string =>
+    items.length === 0 ? '' : `<h3>${heading}</h3><ul class="${list}">${items.join('')}</ul>`;
+  const away = health.away.filter((p) => p.kind === 'computer-away').length;
+  const counts = [
+    health.problems.length === 0 ? '' : plural(health.problems.length, 'problem', 'problems'),
+    away === 0 ? '' : `${away} away`,
+    health.away.length === away ? '' : `${health.away.length - away} retired`,
+    health.notices.length === 0 ? '' : plural(health.notices.length, 'notice', 'notices'),
+  ].filter((c) => c !== '');
+  // Problems, away computers and refused summaries wait in one box that stays closed until the owner opens it:
+  // the pills already say whether anything is wrong, and most of it fixes itself at the next sync.
+  const notifications =
+    counts.length === 0
       ? ''
-      : `<section class="card panel problems" id="problems"><h2>Problems</h2><ul>${health.problems.map((p) => line(p, fixLink(p))).join('')}</ul></section>`;
-  // Away computers are expected, so their waiting pages are listed apart from the problems.
-  const away =
-    health.away.length === 0
-      ? ''
-      : `<section class="card panel"><h2>Away computers</h2><ul>${health.away.map((p) => line(p)).join('')}</ul>` +
-        `<p class="panel-foot">Know a computer will be off for a while? Mark it away or retired on <a href="/computers">Computers</a>.</p></section>`;
-  // Refused summaries are shown apart from the problems, because nothing here can clear them.
-  const notices =
-    health.notices.length === 0
-      ? ''
-      : `<section class="card panel" id="notices"><h2>Notices</h2><ul>${health.notices
-          .map((p) => line(p, ` <span class="muted">won't be retried until the session changes</span>`))
-          .join('')}</ul></section>`;
+      : `<details class="card panel notifications${health.problems.length === 0 ? '' : ' has-problems'}" id="notifications">` +
+        `<summary><h2>Notifications</h2><span class="muted">${counts.join(' &middot; ')}</span></summary>` +
+        group('Problems', health.problems.map((p) => issue(p, fixLink(p)))) +
+        group('Away computers', health.away.map((p) => issue(p, '', false))) +
+        group(
+          'Notices',
+          health.notices.map((p) => line(p, ` <span class="muted">won't be retried until the session changes</span>`)),
+          'notices',
+        ) +
+        `</details>`;
   const version =
     cfg.imageTag === null
       ? `<p class="footnote">Server started ${timeTag(cfg.startedAt, 'inline')}</p>`
@@ -368,12 +432,11 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
       pills(health) +
       `<div class="workbench">` +
       `<section class="card feed-card"><div class="feed-head"><h2>Activity</h2>${feedFilters('/', query, projects)}</div>` +
+      activityChart(dailyActivity(db, now, CHART_DAYS, query.project ?? undefined), query.project) +
       feedList(rows) +
       `<p class="feed-foot"><a href="${escapeHtml(older)}">See all activity</a></p></section>` +
       `<aside class="rail" aria-label="Health">` +
-      problems +
-      away +
-      notices +
+      notifications +
       computersPanel(db, now) +
       spendPanel(db, health, now, cfg.dailyBudgetUsd) +
       (cfg.landing ? waitlistPanel(db) : '') +
