@@ -20,6 +20,8 @@ export interface Health {
   healthy: boolean;
   problems: Problem[];
   notices: Problem[];
+  /** One line per away computer (or set of them), with the project pages that wait for its next sync. Never a problem. */
+  away: Problem[];
   cards: {
     projects: number;
     sessions: number;
@@ -34,6 +36,11 @@ export interface Health {
 const PENDING_SLOW_MS = 60 * 60_000;
 /** No sync run reported for this long means syncing has gone quiet. */
 export const SYNC_QUIET_MS = 3 * 24 * 60 * 60_000;
+/**
+ * A computer that has not synced for this long is away (switched off, or its owner is elsewhere).
+ * Pages that only away computers can write are expected to wait, so they are not problems.
+ */
+const AWAY_MS = 24 * 60 * 60_000;
 /** No backup finished in this long means the backup is missing or late. */
 export const BACKUP_LATE_MS = 26 * 60 * 60_000;
 
@@ -132,32 +139,68 @@ export function computeHealth(db: Db, cfg: WebConfig, now: string): Health {
   // Each project page that is behind, with what the computers last said about it. A computer's
   // report from before the page fell behind is about an earlier gap, so it is not used.
   const lastSkip = db.prepare(
-    `SELECT COALESCE(t.label, 'a computer') AS actor, k.reason FROM page_skips k LEFT JOIN tokens t ON t.id = k.token_id
+    `SELECT k.token_id AS tokenId, COALESCE(t.label, 'a computer') AS actor, k.reason FROM page_skips k LEFT JOIN tokens t ON t.id = k.token_id
      WHERE k.project_key = ? AND (? IS NULL OR k.at >= ?) ORDER BY k.at DESC LIMIT 1`,
   );
+  const computer = db.prepare(
+    `SELECT t.id, t.label, (SELECT MAX(r.finished_at) FROM sync_runs r WHERE r.token_id = t.id) AS lastSync
+     FROM tokens t WHERE t.id = ? AND t.revoked_at IS NULL`,
+  );
+  type Computer = { id: number; label: string; lastSync: string | null };
+  const isAway = (c: Computer): boolean => c.lastSync !== null && olderThan(now, c.lastSync, AWAY_MS);
+  // Pages that wait only on away computers, grouped by those computers so one line covers them all.
+  const waiting = new Map<string, { computers: Computer[]; pages: { text: string; at?: string }[] }>();
   for (const page of pagesBehind(db)) {
-    const skip = lastSkip.get(page.key, page.since, page.since) as { actor: string; reason: string } | undefined;
+    const skip = lastSkip.get(page.key, page.since, page.since) as { tokenId: number; actor: string; reason: string } | undefined;
+    const uploaders = projectUploaders(db, page.key);
+    const skipper = skip === undefined ? undefined : (computer.get(skip.tokenId) as Computer | undefined);
+    const writers = skipper === undefined || uploaders.some((u) => u.id === skipper.id) ? uploaders : [...uploaders, skipper];
+    const left = skip === undefined ? '' : `${skip.actor} left it at its last sync: ${skip.reason.replace(/\.$/, '')}.`;
+    if (writers.length > 0 && writers.every(isAway)) {
+      const key = writers
+        .map((w) => w.id)
+        .sort((a, b) => a - b)
+        .join(',');
+      const group = waiting.get(key) ?? { computers: writers, pages: [] };
+      const text = skip === undefined ? page.key : `${page.key}: ${left}`;
+      const behind = skip === undefined ? ', behind since' : ' Behind since';
+      group.pages.push(page.since === null ? { text } : { text: `${text}${behind}`, at: page.since });
+      waiting.set(key, group);
+      continue;
+    }
     // With no report, name the computers that upload this project: one of them writes the page on its next sync.
-    const uploaders = skip === undefined ? projectUploaders(db, page.key) : [];
+    const named = skip === undefined ? uploaders : [];
     const why =
       skip !== undefined
-        ? `The project page for ${page.key} is waiting for an update. ${skip.actor} left it at its last sync: ${skip.reason.replace(/\.$/, '')}.`
-        : uploaders.length === 0
+        ? `The project page for ${page.key} is waiting for an update. ${left}`
+        : named.length === 0
           ? `The project page for ${page.key} is waiting for the next sync of a computer that tracks it.`
-          : `The project page for ${page.key} is waiting for the next sync of ${uploaders.length === 1 ? 'the computer' : 'one of the computers'} that upload${uploaders.length === 1 ? 's' : ''} its sessions.`;
+          : `The project page for ${page.key} is waiting for the next sync of ${named.length === 1 ? 'the computer' : 'one of the computers'} that upload${named.length === 1 ? 's' : ''} its sessions.`;
     problems.push({
       kind: 'pages-behind',
       ref: page.key,
       ...(page.since === null ? { text: why } : { text: `${why} Behind since`, at: page.since }),
-      ...(uploaders.length === 0
+      ...(named.length === 0
         ? {}
         : {
-            details: uploaders.map((u) =>
+            details: named.map((u) =>
               u.lastSync === null ? { text: `${u.label}: no sync reported yet` } : { text: `${u.label}, last synced`, at: u.lastSync },
             ),
           }),
     });
   }
+  const away: Problem[] = [...waiting.values()].map(({ computers, pages }) => {
+    const names = computers.map((c) => c.label);
+    const who = names.length === 1 ? `${names[0]} is away` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} are away`;
+    const count = `${pages.length} project page${pages.length === 1 ? '' : 's'} wait${pages.length === 1 ? 's' : ''}`;
+    const latest = computers.map((c) => c.lastSync as string).sort().at(-1) as string;
+    return {
+      kind: 'computer-away',
+      text: `${who}: ${count} for ${names.length === 1 ? 'its next sync' : 'the next sync of any of them'}. ${names.length === 1 ? 'Last synced' : 'Latest sync'}`,
+      at: latest,
+      details: pages,
+    };
+  });
 
   const lastSync = latestSyncRun(db);
   if (lastSync === null) {
@@ -217,6 +260,7 @@ export function computeHealth(db: Db, cfg: WebConfig, now: string): Health {
     healthy: problems.length === 0,
     problems,
     notices,
+    away,
     cards: {
       projects: count(db, 'projects'),
       sessions: (db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE source <> 'doc'").get() as { n: number }).n,

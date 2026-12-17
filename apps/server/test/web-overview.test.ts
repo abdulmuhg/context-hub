@@ -167,6 +167,26 @@ describe('the Overview page', () => {
     expect(html).toMatch(/<ul><li>collector-pc, last synced <span class="muted"><time datetime="[^"]+" data-time="inline">/);
   });
 
+  it('lists pages that wait on an away computer under that computer and stays healthy', async () => {
+    const id = addSession('a', 'local:alpha');
+    markDigestPending(db, id, ago(HOUR));
+    db.prepare("UPDATE digests SET status = 'ok', text = 'x', saved_seq = 1 WHERE session_id = ?").run(id);
+    db.prepare("INSERT INTO tokens(id, label, scope, hash, created_at) VALUES (2, 'PC', 'ingest', 'h2', ?)").run(ago(30 * 24 * HOUR));
+    recordUploader(db, 'local:alpha', 2, ago(20 * 24 * HOUR));
+    db.prepare('INSERT INTO sync_runs(token_id, finished_at, uploaded, unchanged, errors, received_at) VALUES (2, ?, 0, 0, 0, ?)').run(
+      ago(20 * 24 * HOUR),
+      ago(20 * 24 * HOUR),
+    );
+    const html = await overview();
+    expect(html).toContain('Healthy');
+    expect(html).toContain('No problems found · a computer is away');
+    expect(html).not.toContain('Needs attention');
+    expect(html).not.toContain('Problems');
+    expect(html).toContain('<h2>Away computers</h2>');
+    expect(html).toContain('PC is away: 1 project page waits for its next sync. Last synced');
+    expect(html).toContain('<li>local:alpha, behind since');
+  });
+
   it('marks a refused summary as a notice and stays healthy', async () => {
     const id = addSession('a', 'local:alpha');
     markDigestPending(db, id, ago(HOUR));
