@@ -60,6 +60,8 @@ describe('page shell', () => {
     // Every page carries an icon and keeps its name for screen readers and narrow screens.
     expect(html.match(/<a href="[^"]+" title="[^"]+"(?: aria-current="page")?><svg [^>]*aria-hidden="true"/g)).toHaveLength(4);
     expect(html).toContain('<span class="nav-label">Computers</span>');
+    // The sidebar can collapse to its icons; app.js keeps the choice in the browser.
+    expect(html).toMatch(/<button type="button" class="icon-button quiet sidebar-toggle" data-sidebar-toggle aria-label="Collapse sidebar" aria-pressed="false"/);
     expect(html).toContain('<p>x</p>');
     expect(html).not.toMatch(/\sstyle=/);
   });

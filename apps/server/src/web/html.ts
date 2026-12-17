@@ -96,12 +96,16 @@ const NAV: ReadonlyArray<{ key: NavKey; href: string; label: string; icon: strin
   },
 ];
 
+const COLLAPSE_ICON = icon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-2 2 2 2"/>');
+const SIDEBAR_TOGGLE = `<button type="button" class="icon-button quiet sidebar-toggle" data-sidebar-toggle aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar">${COLLAPSE_ICON}</button>`;
+
 const SIGN_OUT_ICON = icon('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>');
 
 /**
  * The signed-in page: a sidebar with the name, the pages, the theme switch and Sign out, then `body`.
- * Narrower screens keep only the icons; on a phone the pages become a bar along the bottom. `body`
- * is trusted HTML the caller has already escaped.
+ * On wide screens a button collapses it to the icons, and the browser remembers the choice; narrower
+ * screens keep only the icons, and on a phone the pages become a bar along the bottom. `body` is
+ * trusted HTML the caller has already escaped.
  */
 export function pageShell(o: { title: string; active: NavKey; csrf: string; body: string }): string {
   const links = NAV.map(
@@ -112,7 +116,7 @@ export function pageShell(o: { title: string; active: NavKey; csrf: string; body
     `<!doctype html><html lang="en"><head>${head(`${o.title} - context-hub`)}</head><body><div class="shell">` +
     `<header class="sidebar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ch</span><span class="brand-name">context-hub</span></a>` +
     `<nav class="nav" aria-label="Pages">${links}</nav>` +
-    `<div class="sidebar-foot">${THEME_BUTTON}` +
+    `<div class="sidebar-foot">${SIDEBAR_TOGGLE}${THEME_BUTTON}` +
     `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${escapeHtml(o.csrf)}">` +
     `<button type="submit" class="quiet sign-out" title="Sign out">${SIGN_OUT_ICON}<span class="nav-label">Sign out</span></button></form></div>` +
     `</header>` +
