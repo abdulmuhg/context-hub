@@ -409,10 +409,13 @@ describe('marking a computer away or retired', () => {
   const mark = (id: number | string, value: string, over: { csrf?: string } = {}) =>
     post('/sign-ins/mark', { csrf: over.csrf ?? csrfOf(), id: String(id), mark: value });
 
-  it('offers Mark away and Retire on upload tokens only', async () => {
+  it('offers Mark away and Retire on the Computers page, for upload tokens only', async () => {
     const { id } = createToken(db, 'collector', 'ingest', ago(4 * HOUR));
     createToken(db, 'laptop', 'read', ago(2 * HOUR));
-    const html = await page('/sign-ins');
+    expect(await page('/sign-ins')).not.toContain('action="/sign-ins/mark"');
+    const html = await page('/computers');
+    expect(html).toContain('<td class="name">collector</td>');
+    expect(html).not.toContain('laptop');
     expect(html.match(/action="\/sign-ins\/mark"/g)).toHaveLength(1);
     expect(html).toContain(`name="id" value="${id}"><button type="submit" name="mark" value="away">Mark away</button>`);
     expect(html).toContain('value="retired">Retire</button>');
@@ -422,10 +425,11 @@ describe('marking a computer away or retired', () => {
     const { id } = createToken(db, 'collector', 'ingest', ago(4 * HOUR));
     const res = await mark(id, 'retired');
     expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toBe('/sign-ins');
+    expect(res.headers.get('location')).toBe('/computers');
     expect(markOf(id)).toBe('retired');
-    const html = await page('/sign-ins');
-    expect(html).toContain('collector <span class="tag">retired</span>');
+    expect(await page('/sign-ins')).toContain('collector <span class="tag">retired</span>');
+    const html = await page('/computers');
+    expect(html).toContain('<span class="dot" aria-hidden="true"></span>retired</span>');
     expect(html).toContain('value="clear">Clear mark</button>');
     expect(html).not.toContain('>Mark away<');
 
@@ -433,6 +437,22 @@ describe('marking a computer away or retired', () => {
     expect(markOf(id)).toBeNull();
     expect((await mark(id, 'away')).status).toBe(302);
     expect(markOf(id)).toBe('away');
+  });
+
+  it('lists each computer on the Computers page with its state and when it was last heard from', async () => {
+    const fresh = createToken(db, 'desk', 'ingest', ago(10 * 24 * HOUR)).id;
+    const old = createToken(db, 'old-laptop', 'ingest', ago(10 * 24 * HOUR)).id;
+    const run = db.prepare('INSERT INTO sync_runs(token_id, finished_at, uploaded, unchanged, errors, received_at) VALUES (?, ?, 0, 0, 0, ?)');
+    run.run(fresh, ago(HOUR), ago(HOUR));
+    run.run(old, ago(5 * 24 * HOUR), ago(5 * 24 * HOUR));
+    const html = await page('/computers');
+    expect(html).toContain('<h1>Computers</h1>');
+    expect(html).toContain('<button type="submit" name="purpose" value="device">Add a computer</button>');
+    expect(html).toContain('<span class="dot ok" aria-hidden="true"></span>on</span>');
+    expect(html).toContain('<span class="dot warn" aria-hidden="true"></span>away</span>');
+    // Most recently heard from first.
+    expect(html.indexOf('>desk<')).toBeLessThan(html.indexOf('>old-laptop<'));
+    expect(html).toMatch(/<a href="\/computers" aria-current="page">Computers<\/a>/);
   });
 
   it('answers a plain 404 and marks nothing for a read token, a revoked token, an odd id or an unknown mark', async () => {

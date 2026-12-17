@@ -48,7 +48,7 @@ if [ "$major" -lt 22 ]; then
   else
     echo "Install it from: https://nodejs.org"
   fi
-  echo "then open a new terminal and paste the same line again. If more than 10 minutes have passed, get a new line from Sign-ins → Add a computer."
+  echo "then open a new terminal and paste the same line again. If more than 10 minutes have passed, get a new line from Computers → Add a computer."
   exit 1
 fi
 
@@ -156,7 +156,7 @@ const PS_INSTALLER = String.raw`& {
   if ($major -lt 22) {
     Write-Host ('context-hub needs Node 22 or newer (found: ' + $found + ').')
     Write-Host 'Install it with: winget install OpenJS.NodeJS.LTS'
-    Write-Host 'then open a new terminal and paste the same line again. If more than 10 minutes have passed, get a new line from Sign-ins > Add a computer.'
+    Write-Host 'then open a new terminal and paste the same line again. If more than 10 minutes have passed, get a new line from Computers > Add a computer.'
     return
   }
 

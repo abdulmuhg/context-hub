@@ -1,20 +1,17 @@
-import { countActivity, listActivity, type Action, type ActivityRow, type Direction } from '../activity.js';
+import { activityProjects, countActivity, listActivity, type Action, type ActivityRow, type Direction } from '../activity.js';
 import { installLines } from '../client-dist.js';
 import type { Db } from '../db.js';
 import type { HubScope } from '../oauth/config.js';
 import { listGrants, type CodePurpose } from '../oauth/store.js';
-import { getProject, listProjects, projectName, resolveProject } from '../store.js';
+import { getProject, listProjects, projectName, projectSessionsByDay, resolveProject, staleProjectKeys } from '../store.js';
 import { listTokens } from '../tokens.js';
-import { formatUsd } from '../usage.js';
-import { computeHealth, type Health, type Problem } from './health.js';
+import { dailySpend, formatUsd } from '../usage.js';
+import { computeHealth, listComputers, type ComputerView, type Health, type Problem } from './health.js';
 import { escapeHtml, pageShell } from './html.js';
 import { countWaitlist, recentWaitlist } from '../waitlist.js';
 import { renderMarkdown } from './markdown.js';
 import type { WebConfig } from './routes.js';
 import { listBrowsers } from './session.js';
-
-/** How many activity rows the Overview shows before the link to the Activity page. */
-const OVERVIEW_ACTIVITY_ROWS = 10;
 
 /** How many rows a page of the Activity log holds (global constraint). */
 export const ACTIVITY_ROWS = 50;
@@ -36,16 +33,10 @@ export function timeTag(iso: string, mode: TimeMode = 'stack'): string {
 
 /**
  * How app.js writes a time: `stack` (table cells: short time with "x ago" below), `inline`
- * (short time · x ago, inside a sentence), `when` (short time only), `ago` (x ago only).
+ * (short time · x ago, inside a sentence), `when` (short time only), `ago` (x ago only),
+ * `clock` (the time of day only, under a day heading).
  */
-export type TimeMode = 'stack' | 'inline' | 'when' | 'ago';
-
-/** A number card: a small label, one large value, and an optional muted line under it. */
-const card = (label: string, value: string, sub = '', tone = ''): string =>
-  `<div class="card stat"><span class="stat-label">${label}</span>` +
-  `<span class="stat-value${tone ? ` ${tone}` : ''}">${value}</span>` +
-  (sub === '' ? '' : `<span class="stat-sub">${sub}</span>`) +
-  `</div>`;
+export type TimeMode = 'stack' | 'inline' | 'when' | 'ago' | 'clock';
 
 /** A line's escaped text, then its time where it has one. */
 const timed = (p: { text: string; at?: string }): string =>
@@ -55,50 +46,46 @@ const timed = (p: { text: string; at?: string }): string =>
 const line = (p: Problem, suffix = ''): string =>
   `<li>${timed(p)}${suffix}${p.details === undefined ? '' : `<ul>${p.details.map((d) => `<li>${timed(d)}</li>`).join('')}</ul>`}</li>`;
 
-function spendCard(h: Health, limitUsd: number | null): string {
-  const { today, month } = h.cards.spend;
-  const limit = limitUsd === null ? '' : ` · limit ${formatUsd(Math.round(limitUsd * 1_000_000))}`;
-  if (month.calls === 0) return card('Model spend', '$0.00', `No model calls recorded yet${limit}`);
-  const calls = `${today.calls} call${today.calls === 1 ? '' : 's'} today`;
-  return card('Model spend', formatUsd(today.micro_usd), `${calls} · ${formatUsd(month.micro_usd)} in 30 days${limit}`);
-}
+/** A status pill: a dot, a label and its value. `tone` is ok, bad or warn; links are trusted. */
+const pill = (text: string, tone = '', href = ''): string => {
+  const inner = `<span class="dot" aria-hidden="true"></span>${text}`;
+  return `<li class="pill${tone ? ` ${tone}` : ''}">${href ? `<a href="${href}">${inner}</a>` : inner}</li>`;
+};
 
-function cards(h: Health, limitUsd: number | null): string {
+/** The strip of status pills at the top of the Feed: health first, then sync, backup, spend and counts. */
+function pills(h: Health): string {
   const sync = h.cards.lastSync;
   const backup = h.cards.lastBackup;
-  const offsite =
-    backup === null
-      ? ''
-      : !backup.offsite_configured
-        ? 'no off-site storage'
-        : backup.offsite_ok === true
-          ? 'copied off-site'
-          : '<span class="bad">not copied off-site</span>';
   const count = h.problems.length;
+  const syncBad = h.problems.some((p) => p.kind.startsWith('sync-'));
+  const backupBad = h.problems.some((p) => p.kind.startsWith('backup-'));
+  const offsite =
+    backup === null || !backup.offsite_configured ? '' : backup.offsite_ok === true ? ' &middot; off-site' : ' &middot; not off-site';
   const awayCount = h.away.filter((p) => p.kind === 'computer-away').length;
-  const away = awayCount === 0 ? '' : ` · ${awayCount === 1 ? 'a computer is' : `${awayCount} computers are`} away`;
+  const sessions = h.cards.sessions;
+  const projects = h.cards.projects;
   return (
-    `<section class="cards">` +
-    card(
-      'Status',
-      h.healthy ? 'Healthy' : 'Needs attention',
-      h.healthy ? `No problems found${away}` : `${count} problem${count === 1 ? '' : 's'} below`,
-      h.healthy ? 'ok' : 'bad',
-    ) +
-    card('Projects', String(h.cards.projects)) +
-    card('Sessions', String(h.cards.sessions)) +
-    (sync === null
-      ? card('Last sync', '—', 'No sync reported yet')
-      : card('Last sync', timeTag(sync.finishedAt, 'ago'), `${timeTag(sync.finishedAt, 'when')} · ${sync.uploaded} uploaded`)) +
-    (backup === null
-      ? card('Last backup', '—', 'No backup status yet')
-      : card('Last backup', timeTag(backup.finished_at, 'ago'), `${timeTag(backup.finished_at, 'when')} · ${offsite}`)) +
-    spendCard(h, limitUsd) +
-    `</section>`
+    `<ul class="pills" aria-label="Status">` +
+    (h.healthy ? pill('Healthy', 'ok') : pill(`${count} problem${count === 1 ? '' : 's'}`, 'bad', '#problems')) +
+    pill(sync === null ? 'No sync yet' : `Sync ${timeTag(sync.finishedAt, 'ago')}`, syncBad ? 'bad' : '') +
+    pill(backup === null ? 'No backup yet' : `Backup ${timeTag(backup.finished_at, 'ago')}${offsite}`, backupBad ? 'bad' : '') +
+    (awayCount === 0 ? '' : pill(`${awayCount} computer${awayCount === 1 ? '' : 's'} away`, 'warn', '/computers')) +
+    (h.notices.length === 0
+      ? ''
+      : pill(`${h.notices.length} summar${h.notices.length === 1 ? 'y' : 'ies'} refused`, 'warn', '#notices')) +
+    pill(`Spend today ${formatUsd(h.cards.spend.today.micro_usd)}`) +
+    pill(`${sessions} session${sessions === 1 ? '' : 's'} &middot; ${projects} project${projects === 1 ? '' : 's'}`) +
+    `</ul>`
   );
 }
 
 const DIRECTION: Record<Direction, string> = { in: 'saved in', out: 'read out' };
+
+/** The feed's arrows: into the hub (saved) and out of it (read). */
+const ARROW: Record<Direction, string> = {
+  in: 'M12 3v12m0 0-5-5m5 5 5-5M5 21h14',
+  out: 'M12 21V9m0 0-5 5m5-5 5 5M5 3h14',
+};
 
 /**
  * The What column: a plain name for every stored action, so no tool name reaches the page.
@@ -123,7 +110,7 @@ const TRIGGER_LABEL: Record<string, string> = {
   other: 'no terminal',
 };
 
-/** One line of the table: a row, and how many uploads were folded into it. */
+/** One line of the feed: a row, and how many uploads were folded into it. */
 interface ActivityItem {
   row: ActivityRow;
   sessions: number;
@@ -164,188 +151,348 @@ function collapse(rows: ActivityRow[]): ActivityItem[] {
   return out;
 }
 
-/** One table row, shared by the Overview and the Activity page so both read alike. */
+/** A project's name linking to its page, or a dash for an event that names none. */
+const projectLink = (key: string | null): string =>
+  key === null
+    ? '<span class="muted">—</span>'
+    : `<a href="/projects/${escapeHtml(encodeURIComponent(key))}" title="${escapeHtml(key)}">${escapeHtml(projectName(key))}</a>`;
+
 /**
- * One table row, shared by the Overview and the Activity page so both read alike. The action is a
- * small tag; the text beside it says what happened. Uploads folded together read "3 sessions" with
- * the newest title under it, since one title would misdescribe the rest.
+ * One feed line, shared by the Feed and the Activity page so both read alike: the time, an arrow
+ * for the direction (green into the hub, blue out of it), what happened, the project and who did it.
+ * Uploads folded together read "3 sessions" with the newest title beside it.
  */
-function activityRow(item: ActivityItem): string {
+function feedRow(item: ActivityItem): string {
   const r = item.row;
-  // An upload's tag is its count ("3 sessions"); every other action's tag is its plain name.
   const label =
     r.action === 'upload' ? `${item.sessions} session${item.sessions === 1 ? '' : 's'}` : (WHAT[r.action] ?? r.action);
-  const tag = `<span class="tag">${escapeHtml(label)}</span>`;
   const text =
     r.detail === null
       ? ''
       : r.action === 'upload' && item.sessions > 1
-        ? `<span class="muted">latest:</span> ${escapeHtml(r.detail)}`
-        : escapeHtml(r.detail);
-  // What started the computer's run, under its name; rows from reads and older collectors have none.
+        ? ` <span class="muted">latest: ${escapeHtml(r.detail)}</span>`
+        : ` <span class="muted">${escapeHtml(r.detail)}</span>`;
+  // What started the computer's run, beside its name; rows from reads and older collectors have none.
   const how = r.trigger ? (TRIGGER_LABEL[r.trigger] ?? r.trigger) : null;
-  const by = how === null ? '' : `<span class="sub">${escapeHtml(how)}</span>`;
-  const project =
-    r.projectKey === null
-      ? '<span class="muted">—</span>'
-      : `<a href="/projects/${escapeHtml(encodeURIComponent(r.projectKey))}" title="${escapeHtml(r.projectKey)}">${escapeHtml(projectName(r.projectKey))}</a>`;
+  const by = `${escapeHtml(r.actor)}${how === null ? '' : `<span class="sub">${escapeHtml(how)}</span>`}`;
   return (
-    `<tr><td>${timeTag(r.at)}</td><td class="muted">${DIRECTION[r.direction]}</td>` +
-    `<td class="what">${tag}${text}</td>` +
-    `<td>${project}</td><td>${escapeHtml(r.actor)}${by}</td></tr>`
+    `<li class="feed-row ${r.direction}">` +
+    `<span class="feed-time">${timeTag(r.at, 'clock')}</span>` +
+    `<span class="feed-dir" title="${DIRECTION[r.direction]}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ARROW[r.direction]}"/></svg>` +
+    `<span class="sr">${DIRECTION[r.direction]}</span></span>` +
+    `<span class="feed-what"><b>${escapeHtml(label)}</b>${text}</span>` +
+    `<span class="feed-project">${projectLink(r.projectKey)}</span>` +
+    `<span class="feed-by">${by}</span></li>`
   );
 }
 
-function activityTable(rows: ActivityRow[]): string {
-  if (rows.length === 0) return `<p class="muted">Nothing yet.</p>`;
-  const body = collapse(rows).map(activityRow).join('');
-  return (
-    `<div class="table-wrap"><table><thead><tr><th>Time</th><th>Direction</th><th>What</th><th>Project</th><th>By</th></tr></thead>` +
-    `<tbody>${body}</tbody></table></div>`
-  );
+/** A day heading in UTC; app.js rewrites the headings to the browser's own days (Today, Yesterday). */
+const dayHeading = (day: string): string => `<li class="feed-day" data-day="${escapeHtml(day)}">${escapeHtml(day)}</li>`;
+
+function feedList(rows: ActivityRow[]): string {
+  if (rows.length === 0) return `<p class="muted empty">Nothing yet.</p>`;
+  let day = '';
+  let out = '';
+  for (const item of collapse(rows)) {
+    const d = new Date(item.row.at);
+    const thisDay = Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+    if (thisDay !== day) {
+      out += dayHeading(thisDay);
+      day = thisDay;
+    }
+    out += feedRow(item);
+  }
+  return `<ol class="feed" data-feed>${out}</ol>`;
 }
 
-/** How many waitlist addresses the Overview lists; the rest are a count and a pointer to the admin command. */
-const WAITLIST_ROWS = 50;
-
-/** Who asked to hear about the hosted hub, newest first. Only drawn when the landing page is on. */
-function waitlistCard(db: Db): string {
-  const total = countWaitlist(db);
-  if (total === 0) return `<section class="card"><h2>Waitlist</h2><p class="muted">Nobody has joined yet.</p></section>`;
-  const rows = recentWaitlist(db, WAITLIST_ROWS)
-    .map((r) => `<tr><td>${timeTag(r.created_at)}</td><td>${escapeHtml(r.email)}</td></tr>`)
+/** The chips and the project picker above a feed. `base` is the page they point at. */
+function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string[]): string {
+  const href = (direction: Direction | null): string => {
+    const p = new URLSearchParams();
+    if (direction !== null) p.set('direction', direction);
+    if (q.project !== null) p.set('project', q.project);
+    const s = p.toString();
+    return s === '' ? base : `${base}?${s}`;
+  };
+  const chips = ([[null, 'All'], ['in', 'Saved'], ['out', 'Read']] as const)
+    .map(([d, label]) => `<a href="${escapeHtml(href(d))}"${d === q.direction ? ' aria-current="page"' : ''}>${label}</a>`)
     .join('');
-  const more = total > WAITLIST_ROWS ? `Showing the newest ${WAITLIST_ROWS}, and ${total - WAITLIST_ROWS} more. ` : '';
+  const options =
+    `<option value="">Any project</option>` +
+    projects
+      .map((k) => `<option value="${escapeHtml(k)}"${k === q.project ? ' selected' : ''}>${escapeHtml(projectName(k))}</option>`)
+      .join('');
   return (
-    `<section class="card"><h2>Waitlist</h2>` +
-    `<p class="muted">${total} ${total === 1 ? 'person wants' : 'people want'} to hear when the hosted hub opens.</p>` +
-    `<div class="table-wrap"><table><thead><tr><th>Joined</th><th>Email</th></tr></thead><tbody>${rows}</tbody></table></div>` +
-    `<p class="card-foot">${more}On the server, <code>hub-admin waitlist</code> lists everyone and <code>hub-admin waitlist remove &lt;email&gt;</code> removes one.</p></section>`
+    `<div class="feed-filters"><nav class="chips" aria-label="Filter by direction">${chips}</nav>` +
+    `<form method="get" action="${base}" class="project-pick" data-autosubmit>` +
+    (q.direction === null ? '' : `<input type="hidden" name="direction" value="${q.direction}">`) +
+    `<label class="sr" for="feed-project">Project</label><select id="feed-project" name="project">${options}</select>` +
+    `<button type="submit" class="nojs">Show</button></form></div>`
   );
 }
 
-/** The Overview page (spec 3.2): the five cards, the problems, recent activity and the version. */
-export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string): string {
+/** Fix-it links for the kinds of problem the dashboard can send the owner somewhere about. */
+function fixLink(p: Problem): string {
+  if (p.kind === 'pages-behind' && p.ref !== undefined) {
+    return ` <a class="fix" href="/projects/${escapeHtml(encodeURIComponent(p.ref))}">Open project</a>`;
+  }
+  if (p.kind.startsWith('sync-')) return ` <a class="fix" href="/computers">See computers</a>`;
+  return '';
+}
+
+/** A bar chart drawn with SVG rects, since the page's CSP allows no inline style. */
+function bars(values: number[], o: { width: number; height: number; label: string; titles?: string[] }): string {
+  const n = values.length;
+  const gap = 2;
+  const w = (o.width - gap * (n - 1)) / n;
+  const max = Math.max(...values, 0);
+  const rects = values
+    .map((v, i) => {
+      const h = max === 0 || v === 0 ? 1 : Math.max(2, Math.round((v / max) * (o.height - 2)));
+      const title = o.titles?.[i];
+      return (
+        `<rect x="${(i * (w + gap)).toFixed(1)}" y="${o.height - h}" width="${w.toFixed(1)}" height="${h}"${v === 0 ? ' class="zero"' : ''}>` +
+        (title === undefined ? '' : `<title>${escapeHtml(title)}</title>`) +
+        `</rect>`
+      );
+    })
+    .join('');
+  return `<svg class="bars" viewBox="0 0 ${o.width} ${o.height}" role="img" aria-label="${escapeHtml(o.label)}">${rects}</svg>`;
+}
+
+const SPEND_DAYS = 14;
+
+function spendPanel(db: Db, h: Health, now: string, limitUsd: number | null): string {
+  const { today, month } = h.cards.spend;
+  const limit = limitUsd === null ? '' : ` &middot; limit ${formatUsd(Math.round(limitUsd * 1_000_000))} a day`;
+  if (month.calls === 0) {
+    return `<section class="card panel"><h2>Model spend</h2><p class="muted">No model calls recorded yet${limit}.</p></section>`;
+  }
+  const days = dailySpend(db, now, SPEND_DAYS);
+  const chart = bars(
+    days.map((d) => d.micro_usd),
+    { width: 280, height: 48, label: `Model spend per day, last ${SPEND_DAYS} days`, titles: days.map((d) => `${d.day}: ${formatUsd(d.micro_usd)}`) },
+  );
+  return (
+    `<section class="card panel"><h2>Model spend, ${SPEND_DAYS} days</h2>${chart}` +
+    `<p class="panel-foot"><span class="big">${formatUsd(today.micro_usd)}</span> today &middot; ${formatUsd(month.micro_usd)} in 30 days${limit}</p></section>`
+  );
+}
+
+/** How a computer's state reads in a few words, and the colour of its dot. */
+function computerState(c: ComputerView): { text: string; tone: string } {
+  switch (c.quiet) {
+    case null:
+      return { text: 'on', tone: 'ok' };
+    case 'idle':
+      return { text: 'on, not syncing', tone: 'warn' };
+    case 'off':
+    case 'away':
+      return { text: 'away', tone: 'warn' };
+    case 'marked':
+      return { text: 'marked away', tone: '' };
+    case 'retired':
+      return { text: 'retired', tone: '' };
+  }
+}
+
+const PANEL_COMPUTERS = 6;
+
+function computersPanel(db: Db, now: string): string {
+  const list = listComputers(db, now);
+  if (list.length === 0) {
+    return `<section class="card panel"><h2>Computers</h2><p class="muted">No computer connected yet. <a href="/computers">Add one</a></p></section>`;
+  }
+  const rows = list
+    .slice(0, PANEL_COMPUTERS)
+    .map((c) => {
+      const s = computerState(c);
+      const heard = c.lastHeard;
+      return (
+        `<li><span class="dot${s.tone === '' ? '' : ` ${s.tone}`}" aria-hidden="true"></span><span class="name">${escapeHtml(c.label)}</span>` +
+        `<span class="muted">${s.text}${heard === null ? '' : ` &middot; ${timeTag(heard, 'ago')}`}</span></li>`
+      );
+    })
+    .join('');
+  const more = list.length > PANEL_COMPUTERS ? `All ${list.length} computers` : 'Manage computers';
+  return `<section class="card panel"><h2>Computers</h2><ul class="mini">${rows}</ul><p class="panel-foot"><a href="/computers">${more}</a></p></section>`;
+}
+
+/** The waitlist as a count in the side panel. Only drawn when the landing page is on. */
+function waitlistPanel(db: Db): string {
+  const total = countWaitlist(db);
+  return (
+    `<section class="card panel"><h2>Waitlist</h2>` +
+    `<p><span class="big">${total}</span> ${total === 1 ? 'person wants' : 'people want'} to hear when the hosted hub opens.</p>` +
+    `<p class="panel-foot"><a href="/waitlist">Open the waitlist</a></p></section>`
+  );
+}
+
+/** How many feed lines the Feed shows before the link to the full Activity log. */
+const FEED_ROWS = 25;
+
+/** The Feed (home page): status pills, the latest activity grouped by day, and the side panel. */
+export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, q: ActivityQuery = DEFAULT_QUERY): string {
   const health = computeHealth(db, cfg, now);
-  const rows = listActivity(db, { limit: OVERVIEW_ACTIVITY_ROWS, offset: 0 });
+  const projects = activityProjects(db);
+  const query = q.project !== null && !projects.includes(q.project) ? { ...q, project: null } : q;
+  const rows = listActivity(db, { ...filterOf(query), limit: FEED_ROWS, offset: 0 });
   const problems =
     health.problems.length === 0
       ? ''
-      : `<section class="card problems"><h2>Problems</h2><ul>${health.problems.map((p) => line(p)).join('')}</ul></section>`;
+      : `<section class="card panel problems" id="problems"><h2>Problems</h2><ul>${health.problems.map((p) => line(p, fixLink(p))).join('')}</ul></section>`;
   // Away computers are expected, so their waiting pages are listed apart from the problems.
   const away =
     health.away.length === 0
       ? ''
-      : `<section class="card"><h2>Away computers</h2><ul>${health.away.map((p) => line(p)).join('')}</ul>` +
-        `<p class="card-foot">Know a computer will be off for a while? Mark it away or retired on <a href="/sign-ins">Sign-ins</a>.</p></section>`;
+      : `<section class="card panel"><h2>Away computers</h2><ul>${health.away.map((p) => line(p)).join('')}</ul>` +
+        `<p class="panel-foot">Know a computer will be off for a while? Mark it away or retired on <a href="/computers">Computers</a>.</p></section>`;
   // Refused summaries are shown apart from the problems, because nothing here can clear them.
   const notices =
     health.notices.length === 0
       ? ''
-      : `<section class="card"><h2>Notices</h2><ul>${health.notices
+      : `<section class="card panel" id="notices"><h2>Notices</h2><ul>${health.notices
           .map((p) => line(p, ` <span class="muted">won't be retried until the session changes</span>`))
           .join('')}</ul></section>`;
   const version =
     cfg.imageTag === null
       ? `<p class="footnote">Server started ${timeTag(cfg.startedAt, 'inline')}</p>`
       : `<p class="footnote">Running <code>${escapeHtml(cfg.imageTag)}</code> · started ${timeTag(cfg.startedAt, 'inline')}</p>`;
+  const older = activityHref('/activity', query, 1);
   return pageShell({
-    title: 'Overview',
-    active: 'overview',
+    title: 'Feed',
+    active: 'feed',
     csrf,
     body:
-      `<h1>Overview</h1>` +
-      cards(health, cfg.dailyBudgetUsd) +
+      `<h1 class="sr">Feed</h1>` +
+      pills(health) +
+      `<div class="workbench">` +
+      `<section class="card feed-card"><div class="feed-head"><h2>Activity</h2>${feedFilters('/', query, projects)}</div>` +
+      feedList(rows) +
+      `<p class="feed-foot"><a href="${escapeHtml(older)}">See all activity</a></p></section>` +
+      `<aside class="rail" aria-label="Health">` +
       problems +
       away +
       notices +
-      (cfg.landing ? waitlistCard(db) : '') +
-      `<section class="card"><h2>Recent activity</h2>${activityTable(rows)}<p class="card-foot"><a href="/activity">All activity</a></p></section>` +
-      version,
+      computersPanel(db, now) +
+      spendPanel(db, health, now, cfg.dailyBudgetUsd) +
+      (cfg.landing ? waitlistPanel(db) : '') +
+      version +
+      `</aside></div>`,
   });
 }
 
-/** What the Activity page was asked for. Anything that is not a page or a direction is ignored. */
+/** What a feed was asked for. Anything that is not a page, a direction or a project key is ignored. */
 export interface ActivityQuery {
   direction: Direction | null;
+  /** A project key, or null for every project. A key with no activity is dropped by the page. */
+  project: string | null;
   /** 1 or more; a request for a page past the end is clamped to the last one. */
   page: number;
 }
 
+const DEFAULT_QUERY: ActivityQuery = { direction: null, project: null, page: 1 };
+
 /**
- * Reads `?direction=` and `?page=` leniently: a bad value is the default, never an error, so no
- * hand-typed address can answer anything but a page. Only plain digits are a page number.
+ * Reads `?direction=`, `?project=` and `?page=` leniently: a bad value is the default, never an
+ * error, so no hand-typed address can answer anything but a page. Only plain digits are a page number.
  */
 export function parseActivityQuery(params: URLSearchParams): ActivityQuery {
   const direction = params.get('direction');
   const page = params.get('page') ?? '';
+  const project = params.get('project') ?? '';
   const n = /^\d+$/.test(page) ? Number(page) : 1;
-  return { direction: direction === 'in' || direction === 'out' ? direction : null, page: n >= 1 ? n : 1 };
+  return {
+    direction: direction === 'in' || direction === 'out' ? direction : null,
+    project: project === '' || project.length > 500 ? null : project,
+    page: n >= 1 ? n : 1,
+  };
 }
 
-/** The Activity page (spec 3.3): the direction filter, 50 rows and the pager. */
-export function activityPage(db: Db, q: ActivityQuery, csrf: string): string {
-  const opts = q.direction === null ? {} : { direction: q.direction };
-  const pages = Math.max(1, Math.ceil(countActivity(db, opts) / ACTIVITY_ROWS));
-  const page = Math.min(q.page, pages);
-  const rows = listActivity(db, { ...opts, limit: ACTIVITY_ROWS, offset: (page - 1) * ACTIVITY_ROWS });
+const filterOf = (q: ActivityQuery): { direction?: Direction; projectKey?: string } => ({
+  ...(q.direction === null ? {} : { direction: q.direction }),
+  ...(q.project === null ? {} : { projectKey: q.project }),
+});
 
-  const at = (n: number): string => {
-    const p = new URLSearchParams();
-    if (q.direction !== null) p.set('direction', q.direction);
-    p.set('page', String(n));
-    return `/activity?${p}`;
-  };
-  const filters = ([[null, 'All'], ['in', 'Saved'], ['out', 'Read']] as const)
-    .map(([d, label]) => {
-      const href = d === null ? '/activity' : `/activity?direction=${d}`;
-      return `<a href="${href}"${d === q.direction ? ' aria-current="page"' : ''}>${label}</a>`;
-    })
-    .join('');
+function activityHref(base: string, q: ActivityQuery, page: number): string {
+  const p = new URLSearchParams();
+  if (q.direction !== null) p.set('direction', q.direction);
+  if (q.project !== null) p.set('project', q.project);
+  if (page > 1) p.set('page', String(page));
+  const s = p.toString();
+  return s === '' ? base : `${base}?${s}`;
+}
+
+/** The full Activity log (spec 3.3): the same feed with its filters, 50 lines a page and the pager. */
+export function activityPage(db: Db, q: ActivityQuery, csrf: string): string {
+  const projects = activityProjects(db);
+  const query = q.project !== null && !projects.includes(q.project) ? { ...q, project: null } : q;
+  const opts = filterOf(query);
+  const pages = Math.max(1, Math.ceil(countActivity(db, opts) / ACTIVITY_ROWS));
+  const page = Math.min(query.page, pages);
+  const rows = listActivity(db, { ...opts, limit: ACTIVITY_ROWS, offset: (page - 1) * ACTIVITY_ROWS });
   const pager =
     pages === 1
       ? ''
       : `<nav class="pager" aria-label="Pages of activity">` +
-        (page > 1 ? `<a href="${escapeHtml(at(page - 1))}">Newer</a>` : '') +
+        (page > 1 ? `<a href="${escapeHtml(activityHref('/activity', query, page - 1))}">Newer</a>` : '') +
         `<span class="muted">Page ${page} of ${pages}</span>` +
-        (page < pages ? `<a href="${escapeHtml(at(page + 1))}">Older</a>` : '') +
+        (page < pages ? `<a href="${escapeHtml(activityHref('/activity', query, page + 1))}">Older</a>` : '') +
         `</nav>`;
 
   return pageShell({
     title: 'Activity',
-    active: 'activity',
+    active: 'feed',
     csrf,
     body:
-      `<h1>Activity</h1>` +
-      `<p class="intro">What was saved into the hub and read from it, newest first. Kept for 30 days.</p>` +
-      `<nav class="filters" aria-label="Filter by direction">${filters}</nav>` +
-      `<section class="card">${activityTable(rows)}</section>` +
+      `<div class="page-head"><h1>Activity</h1><p class="intro">What was saved into the hub and read from it, newest first. Kept for 30 days.</p></div>` +
+      `<section class="card feed-card"><div class="feed-head">${feedFilters('/activity', query, projects)}</div>${feedList(rows)}</section>` +
       pager,
   });
 }
 
-/** The Projects page (spec 3.4): one line per project, linking to its briefing. */
-export function projectsPage(db: Db, csrf: string): string {
+const SPARK_DAYS = 14;
+
+/** The Projects page (spec 3.4): one line per project with its last 14 days, linking to its briefing. */
+export function projectsPage(db: Db, csrf: string, now: string): string {
   const projects = listProjects(db);
+  const series = projectSessionsByDay(db, now, SPARK_DAYS);
+  const stale = staleProjectKeys(db);
+  const empty = new Array<number>(SPARK_DAYS).fill(0);
   const body =
     projects.length === 0
       ? `<p class="muted">No projects yet.</p>`
-      : `<div class="table-wrap"><table><thead><tr><th>Project</th><th class="num">Sessions</th><th class="num">Docs</th><th>Last activity</th>` +
-        `<th>Last sync</th><th>Summary</th></tr></thead><tbody>` +
+      : `<div class="table-wrap"><table class="projects"><thead><tr><th>Project</th><th class="spark-col">Last ${SPARK_DAYS} days</th>` +
+        `<th class="num">Sessions</th><th class="num">Docs</th><th>Last activity</th></tr></thead><tbody>` +
         projects
-          .map(
-            (p) =>
-              `<tr><td class="name"><a href="/projects/${escapeHtml(encodeURIComponent(p.key))}">${escapeHtml(p.name)}</a>` +
-              `<span class="sub mono">${escapeHtml(p.key)}</span></td>` +
-              `<td class="num">${p.session_count}</td>` +
-              `<td class="num">${p.doc_count}</td>` +
-              `<td>${p.last_activity_at === null ? '' : timeTag(p.last_activity_at)}</td>` +
-              `<td>${timeTag(p.last_synced_at)}</td>` +
-              `<td>${p.summary === null ? `<span class="muted">No summary yet</span>` : escapeHtml(p.summary)}</td></tr>`,
-          )
+          .map((p) => {
+            const days = series.get(p.key) ?? empty;
+            const recent = days.reduce((a, b) => a + b, 0);
+            return (
+              `<tr data-filter-text="${escapeHtml(`${p.name} ${p.key} ${p.summary ?? ''}`.toLowerCase())}">` +
+              `<td class="name"><a href="/projects/${escapeHtml(encodeURIComponent(p.key))}" title="${escapeHtml(p.key)}">${escapeHtml(p.name)}</a>` +
+              (stale.has(p.key) ? ` <span class="flag warn">page out of date</span>` : '') +
+              `<span class="sub">${p.summary === null ? 'No summary yet' : escapeHtml(p.summary)}</span></td>` +
+              `<td class="spark-col">${bars(days, { width: 98, height: 22, label: `${recent} session${recent === 1 ? '' : 's'} active in the last ${SPARK_DAYS} days` })}</td>` +
+              `<td class="num" data-label="Sessions">${p.session_count}</td>` +
+              `<td class="num" data-label="Docs">${p.doc_count}</td>` +
+              `<td data-label="Last activity">${p.last_activity_at === null ? '' : timeTag(p.last_activity_at, 'ago')}</td></tr>`
+            );
+          })
           .join('') +
-        `</tbody></table></div>`;
-  return pageShell({ title: 'Projects', active: 'projects', csrf, body: `<h1>Projects</h1><section class="card">${body}</section>` });
+        `</tbody></table></div><p class="muted filter-none" hidden>No project matches.</p>`;
+  const filter =
+    projects.length === 0
+      ? ''
+      : `<div class="toolbar"><label class="sr" for="project-filter">Filter projects</label>` +
+        `<input type="search" id="project-filter" class="jsonly" placeholder="Filter projects" data-filter-rows="table.projects" autocomplete="off">` +
+        `<span class="muted">Newest activity first</span></div>`;
+  return pageShell({
+    title: 'Projects',
+    active: 'projects',
+    csrf,
+    body: `<div class="page-head"><h1>Projects</h1></div>${filter}<section class="card">${body}</section>`,
+  });
 }
 
 /** How a session's or note's summary stands. The statuses are a fixed set, not stored text. */
@@ -511,7 +658,7 @@ function markForm(id: number, mark: 'away' | 'retired' | null, csrf: string): st
 }
 
 /**
- * The Sign-ins page (spec 3.5): Claude apps, tokens and browsers, each with a Disconnect button.
+ * The Access page (spec 3.5, once called Sign-ins): Claude apps, tokens and browsers, each with a Disconnect button.
  * `currentSessionId` is the browser making the request, taken from its cookie, so "this browser"
  * is decided here and never by anything the browser sends.
  */
@@ -533,7 +680,6 @@ export function signInsPage(db: Db, csrf: string, currentSessionId: number): str
     (t): SignInEntry => ({
       kind: 'token',
       id: t.id,
-      ...(t.scope === 'ingest' ? { more: markForm(t.id, t.mark, csrf) } : {}),
       cells: [
         escapeHtml(t.label) + (t.mark === null ? '' : ` <span class="tag">${MARK_TAG[t.mark]}</span>`),
         `<span class="tag">${escapeHtml(TOKEN_KIND[t.scope] ?? t.scope)}</span>`,
@@ -552,12 +698,12 @@ export function signInsPage(db: Db, csrf: string, currentSessionId: number): str
     }),
   );
   return pageShell({
-    title: 'Sign-ins',
-    active: 'sign-ins',
+    title: 'Access',
+    active: 'access',
     csrf,
     body:
-      `<h1>Sign-ins</h1><p class="intro">Every way into the hub. Disconnecting asks once more first. ` +
-      `Mark a computer away or retired when you know it will be off; the mark clears at its next sync.</p>` +
+      `<div class="page-head"><h1>Access</h1><p class="intro">Every way into the hub. Disconnecting asks once more first. ` +
+      `To mark a computer away or retired, use <a href="/computers">Computers</a>.</p></div>` +
       `<form method="post" action="/sign-ins/code" class="actions">` +
       `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">` +
       `<button type="submit" name="purpose" value="device">Add a computer</button>` +
@@ -565,6 +711,69 @@ export function signInsPage(db: Db, csrf: string, currentSessionId: number): str
       signInGroup('Claude apps', ['Client', 'Permissions', 'Signed in', 'Last used'], grants, csrf) +
       signInGroup('Tokens', ['Label', 'Kind', 'Created', 'Last used'], tokens, csrf) +
       signInGroup('Browsers', ['Signed in', 'Last used', 'Which'], browsers, csrf),
+  });
+}
+
+/**
+ * The Computers page: every connected computer with its state and when it was last heard from,
+ * and the buttons that mark one away or retired. The same tokens are listed on Access, where
+ * they can be disconnected.
+ */
+export function computersPage(db: Db, csrf: string, now: string): string {
+  const list = listComputers(db, now);
+  const body =
+    list.length === 0
+      ? `<p class="muted">No computer is connected yet. Add one with the button above.</p>`
+      : `<div class="table-wrap"><table class="computers"><thead><tr><th>Computer</th><th>State</th><th>Last sync</th><th>Last heard</th><th></th></tr></thead><tbody>` +
+        list
+          .map((c) => {
+            const s = computerState(c);
+            const heard = c.lastHeard;
+            return (
+              `<tr><td class="name">${escapeHtml(c.label)}</td>` +
+              `<td data-label="State"><span class="state-dot"><span class="dot${s.tone === '' ? '' : ` ${s.tone}`}" aria-hidden="true"></span>${s.text}</span></td>` +
+              `<td data-label="Last sync">${c.lastSync === null ? '<span class="muted">Never</span>' : timeTag(c.lastSync, 'ago')}</td>` +
+              `<td data-label="Last heard">${heard === null ? '<span class="muted">Never</span>' : timeTag(heard, 'ago')}</td>` +
+              `<td class="actions">${markForm(c.id, c.mark, csrf)}</td></tr>`
+            );
+          })
+          .join('') +
+        `</tbody></table></div>`;
+  return pageShell({
+    title: 'Computers',
+    active: 'computers',
+    csrf,
+    body:
+      `<div class="page-head"><h1>Computers</h1><p class="intro">The computers that upload sessions. ` +
+      `Mark one away or retired when you know it will be off; the mark clears at its next sync.</p></div>` +
+      `<form method="post" action="/sign-ins/code" class="actions">` +
+      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">` +
+      `<button type="submit" name="purpose" value="device">Add a computer</button></form>` +
+      `<section class="card">${body}</section>`,
+  });
+}
+
+/** How many waitlist addresses the Waitlist page lists; the rest are a count and a pointer to the admin command. */
+const WAITLIST_ROWS = 50;
+
+/** Who asked to hear about the hosted hub, newest first. Only reachable when the landing page is on. */
+export function waitlistPage(db: Db, csrf: string): string {
+  const total = countWaitlist(db);
+  const rows = recentWaitlist(db, WAITLIST_ROWS)
+    .map((r) => `<tr><td>${timeTag(r.created_at)}</td><td>${escapeHtml(r.email)}</td></tr>`)
+    .join('');
+  const more = total > WAITLIST_ROWS ? `Showing the newest ${WAITLIST_ROWS}, and ${total - WAITLIST_ROWS} more. ` : '';
+  const body =
+    total === 0
+      ? `<p class="muted">Nobody has joined yet.</p>`
+      : `<p class="muted">${total} ${total === 1 ? 'person wants' : 'people want'} to hear when the hosted hub opens.</p>` +
+        `<div class="table-wrap"><table><thead><tr><th>Joined</th><th>Email</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+        `<p class="card-foot">${more}On the server, <code>hub-admin waitlist</code> lists everyone and <code>hub-admin waitlist remove &lt;email&gt;</code> removes one.</p>`;
+  return pageShell({
+    title: 'Waitlist',
+    active: 'feed',
+    csrf,
+    body: `<div class="page-head"><h1>Waitlist</h1></div><section class="card">${body}</section>`,
   });
 }
 
@@ -598,13 +807,13 @@ export function codePage(purpose: CodePurpose, code: string, hubUrl: string | nu
       : `<p>Enter it where claude.ai or another browser asks for a sign-in code.</p>`;
   return pageShell({
     title: purpose === 'device' ? 'Add a computer' : 'New sign-in code',
-    active: 'sign-ins',
+    active: purpose === 'device' ? 'computers' : 'access',
     csrf,
     body:
       `<h1>${purpose === 'device' ? 'Add a computer' : 'New sign-in code'}</h1>` +
       `<section class="card"><p class="code-value">${escapeHtml(code)}</p>` +
       `<p class="muted">Valid for 10 minutes, for one use.</p>${steps}` +
-      `<p><a href="/sign-ins">Back to Sign-ins</a></p></section>`,
+      `<p><a href="${purpose === 'device' ? '/computers' : '/sign-ins'}">Back to ${purpose === 'device' ? 'Computers' : 'Access'}</a></p></section>`,
   });
 }
 
@@ -612,7 +821,7 @@ export function codePage(purpose: CodePurpose, code: string, hubUrl: string | nu
 export function codeRefusedPage(csrf: string): string {
   return pageShell({
     title: 'No code',
-    active: 'sign-ins',
+    active: 'access',
     csrf,
     body: `<h1>No code was made</h1><p>Choose Add a computer or New sign-in code. <a href="/sign-ins">Sign-ins</a></p>`,
   });
@@ -676,7 +885,7 @@ export function findDisconnectTarget(db: Db, kind: string, rawId: string, curren
 export function disconnectConfirmPage(target: DisconnectTarget, csrf: string): string {
   return pageShell({
     title: 'Disconnect',
-    active: 'sign-ins',
+    active: 'access',
     csrf,
     body:
       `<h1>Disconnect this sign-in?</h1>` +
@@ -695,7 +904,7 @@ export function disconnectConfirmPage(target: DisconnectTarget, csrf: string): s
 export function disconnectNotFoundPage(csrf: string): string {
   return pageShell({
     title: 'Not found',
-    active: 'sign-ins',
+    active: 'access',
     csrf,
     body: `<h1>No such sign-in</h1><p>Nothing was disconnected. <a href="/sign-ins">All sign-ins</a></p>`,
   });
@@ -705,9 +914,9 @@ export function disconnectNotFoundPage(csrf: string): string {
 export function markNotFoundPage(csrf: string): string {
   return pageShell({
     title: 'Not found',
-    active: 'sign-ins',
+    active: 'computers',
     csrf,
-    body: `<h1>No such computer</h1><p>Nothing was marked. <a href="/sign-ins">All sign-ins</a></p>`,
+    body: `<h1>No such computer</h1><p>Nothing was marked. <a href="/computers">All computers</a></p>`,
   });
 }
 

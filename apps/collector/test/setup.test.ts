@@ -8,7 +8,7 @@ import { setupCase, parsePicks } from '../src/setup.js';
 import { tempDir, writeJsonl, writeRaw } from './helpers.js';
 
 const SUMMARIES = `✓ Claude Code signed in, model ${DEFAULT_SUMMARY_MODEL}, effort ${DEFAULT_SUMMARY_EFFORT}`;
-const NEW_LINE = 'Get a new line from Sign-ins → Add a computer and paste it.';
+const NEW_LINE = 'Get a new line from Computers → Add a computer and paste it.';
 
 let io: Io;
 let out: string[];
@@ -83,7 +83,7 @@ describe('hub setup', () => {
 
   it('a run without a code, then one with a code, still counts as the first install and turns auto sync on', async () => {
     expect(await setup()).toBe(0);
-    expect(out).toContain('! Not connected yet. Paste the line from Sign-ins → Add a computer, or run: hub login');
+    expect(out).toContain('! Not connected yet. Paste the line from Computers → Add a computer, or run: hub login');
     out = [];
     expect(await setup('--code', 'ABCD-EFGH')).toBe(0);
     expect(out).toContain('✓ Auto sync on (runs when a Claude Code session ends)');
@@ -130,7 +130,7 @@ describe('hub setup', () => {
 
   it('without a code and not connected it says how to connect and returns 0', async () => {
     expect(await setup()).toBe(0);
-    expect(out).toContain('! Not connected yet. Paste the line from Sign-ins → Add a computer, or run: hub login');
+    expect(out).toContain('! Not connected yet. Paste the line from Computers → Add a computer, or run: hub login');
     expect(out).toContain('✓ Slash commands installed (6)');
     expect(requests).toEqual([]);
   });

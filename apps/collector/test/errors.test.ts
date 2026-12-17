@@ -31,7 +31,7 @@ describe('plainReason', () => {
 
 describe('friendlyMessage', () => {
   const dir = tempDir();
-  const NEW_LINE = 'Get a new line from Sign-ins → Add a computer and paste it.';
+  const NEW_LINE = 'Get a new line from Computers → Add a computer and paste it.';
 
   it('explains a refused code', () => {
     expect(friendlyMessage(new BadCodeError(), dir)).toBe(`That code didn't work: it has expired, was already used, or was mistyped. ${NEW_LINE}`);

@@ -118,7 +118,7 @@ export async function setupCase(io: Io, args: string[], sync: Sync): Promise<num
       rows.push(['✗', friendlyMessage(e, io.hubDir)]);
     }
   } else {
-    rows.push(['!', 'Not connected yet. Paste the line from Sign-ins → Add a computer, or run: hub login']);
+    rows.push(['!', 'Not connected yet. Paste the line from Computers → Add a computer, or run: hub login']);
   }
 
   // Auto sync: on for a first install, left as it was after that. Our hook always runs the bundle just installed.
