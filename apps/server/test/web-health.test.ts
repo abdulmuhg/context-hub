@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { recordUploader } from '../src/activity.js';
+import { markComputer } from '../src/devices.js';
 import { openDb, type Db } from '../src/db.js';
 import { failDigest, failState, markDigestPending, refuseDigest, saveProjectState } from '../src/digest-store.js';
 import { readBackupStatus, type BackupStatus } from '../src/web/backup-status.js';
@@ -292,6 +293,116 @@ describe('problem rules', () => {
         synced(7, ago(HOUR));
         skip('Claude usage limit reached', ago(HOUR));
         expect(kinds(computeHealth(db, cfg(), NOW))).toEqual(['pages-behind']);
+      });
+
+      describe("with a computer that says I'm here", () => {
+        const heartbeat = (tokenId: number, at: string) => db.prepare('UPDATE tokens SET heartbeat_at = ? WHERE id = ?').run(at, tokenId);
+        beforeEach(() => recordUploader(db, 'local:alpha', 7, ago(3 * DAY)));
+
+        it('calls it switched off once it stops, even within a day of its last sync', () => {
+          synced(7, ago(5 * HOUR));
+          heartbeat(7, ago(4 * HOUR));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(h.problems).toEqual([]);
+          expect(h.away).toEqual([
+            {
+              kind: 'computer-away',
+              text: 'collector-pc is switched off: 1 project page waits for its next sync. Last seen',
+              at: ago(4 * HOUR),
+              details: [{ text: 'local:alpha, behind since', at: ago(DAY) }],
+            },
+          ]);
+        });
+
+        it('calls it on but idle while it still says so without syncing for a day', () => {
+          synced(7, ago(2 * DAY));
+          heartbeat(7, ago(HOUR));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(h.problems).toEqual([]);
+          expect(h.away.map((a) => [a.text, a.at])).toEqual([
+            ['collector-pc is on but has not synced for a day: 1 project page waits for its next sync. Last synced', ago(2 * DAY)],
+          ]);
+        });
+
+        it('still counts the page while the computer is on and synced within the day', () => {
+          synced(7, ago(2 * HOUR));
+          heartbeat(7, ago(HOUR));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(kinds(h)).toEqual(['pages-behind']);
+          expect(h.away).toEqual([]);
+        });
+      });
+
+      describe("with the owner's mark", () => {
+        beforeEach(() => recordUploader(db, 'local:alpha', 7, ago(3 * DAY)));
+
+        it('lists a computer marked away in the Away box, whenever it last synced', () => {
+          synced(7, ago(HOUR));
+          markComputer(db, 7, 'away', ago(HOUR));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(h.problems).toEqual([]);
+          expect(h.away.map((a) => [a.text, a.at])).toEqual([
+            ['collector-pc is marked away: 1 project page waits for its next sync. Last synced', ago(HOUR)],
+          ]);
+        });
+
+        it('takes a computer that never synced out of the problems once it is marked away', () => {
+          markComputer(db, 7, 'away', ago(HOUR));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(h.problems).toEqual([]);
+          expect(h.away[0]!.text).toBe('collector-pc is marked away: 1 project page waits for its next sync.');
+          expect(h.away[0]!.at).toBeUndefined();
+        });
+
+        it('hides the pages of a retired computer behind one line', () => {
+          behind('local:beta');
+          recordUploader(db, 'local:beta', 7, ago(3 * DAY));
+          synced(7, ago(HOUR));
+          markComputer(db, 7, 'retired', ago(HOUR));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(h.problems).toEqual([]);
+          expect(h.healthy).toBe(true);
+          expect(h.away).toEqual([{ kind: 'computer-retired', text: 'collector-pc is retired: 2 project pages hidden until it syncs again.' }]);
+        });
+
+        it('names only the away computer when a page waits on it and a retired one', () => {
+          db.prepare("INSERT INTO tokens(id, label, scope, hash, created_at) VALUES (8, 'macbook', 'ingest', 'h8', ?)").run(ago(DAY));
+          recordUploader(db, 'local:alpha', 8, ago(3 * DAY));
+          synced(8, ago(2 * DAY));
+          markComputer(db, 7, 'retired', ago(HOUR));
+          expect(computeHealth(db, cfg(), NOW).away.map((a) => a.text)).toEqual([
+            'macbook is away: 1 project page waits for its next sync. Last synced',
+          ]);
+        });
+
+        it('counts the page again when another computer that writes it is active', () => {
+          db.prepare("INSERT INTO tokens(id, label, scope, hash, created_at) VALUES (8, 'macbook', 'ingest', 'h8', ?)").run(ago(DAY));
+          recordUploader(db, 'local:alpha', 8, ago(3 * DAY));
+          synced(8, ago(HOUR));
+          markComputer(db, 7, 'retired', ago(HOUR));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(kinds(h)).toEqual(['pages-behind']);
+          expect(h.away).toEqual([]);
+        });
+      });
+
+      describe('with an old note about the page', () => {
+        beforeEach(() => db.prepare("UPDATE digests SET updated_at = ? WHERE status = 'ok'").run(ago(6 * DAY)));
+
+        it('drops the reason a computer gave more than three days ago', () => {
+          synced(7, ago(HOUR));
+          skip('Antigravity usage limit reached', ago(4 * DAY));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(h.problems[0]!.text).toBe('The project page for local:alpha is waiting for the next sync of a computer that tracks it. Behind since');
+        });
+
+        it('still files the page under the away computer that left it, without the old reason', () => {
+          synced(7, ago(2 * DAY));
+          skip('Antigravity usage limit reached', ago(4 * DAY));
+          const h = computeHealth(db, cfg(), NOW);
+          expect(h.problems).toEqual([]);
+          expect(h.away[0]!.details).toEqual([{ text: 'local:alpha, behind since', at: ago(6 * DAY) }]);
+        });
       });
     });
   });

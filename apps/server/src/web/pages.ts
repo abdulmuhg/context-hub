@@ -75,7 +75,8 @@ function cards(h: Health, limitUsd: number | null): string {
           ? 'copied off-site'
           : '<span class="bad">not copied off-site</span>';
   const count = h.problems.length;
-  const away = h.away.length === 0 ? '' : ` · ${h.away.length === 1 ? 'a computer is' : `${h.away.length} computers are`} away`;
+  const awayCount = h.away.filter((p) => p.kind === 'computer-away').length;
+  const away = awayCount === 0 ? '' : ` · ${awayCount === 1 ? 'a computer is' : `${awayCount} computers are`} away`;
   return (
     `<section class="cards">` +
     card(
@@ -233,7 +234,10 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string):
       : `<section class="card problems"><h2>Problems</h2><ul>${health.problems.map((p) => line(p)).join('')}</ul></section>`;
   // Away computers are expected, so their waiting pages are listed apart from the problems.
   const away =
-    health.away.length === 0 ? '' : `<section class="card"><h2>Away computers</h2><ul>${health.away.map((p) => line(p)).join('')}</ul></section>`;
+    health.away.length === 0
+      ? ''
+      : `<section class="card"><h2>Away computers</h2><ul>${health.away.map((p) => line(p)).join('')}</ul>` +
+        `<p class="card-foot">Know a computer will be off for a while? Mark it away or retired on <a href="/sign-ins">Sign-ins</a>.</p></section>`;
   // Refused summaries are shown apart from the problems, because nothing here can clear them.
   const notices =
     health.notices.length === 0
@@ -442,6 +446,8 @@ interface SignInEntry {
   id: number;
   cells: string[];
   revokedAt: string | null;
+  /** Trusted HTML shown before Disconnect while the entry is active. */
+  more?: string;
 }
 
 /**
@@ -454,7 +460,8 @@ function signInGroup(title: string, headers: string[], entries: SignInEntry[], c
   const row = (e: SignInEntry): string => {
     const action =
       e.revokedAt === null
-        ? `<form method="post" action="/sign-ins/disconnect">` +
+        ? (e.more ?? '') +
+          `<form method="post" action="/sign-ins/disconnect">` +
           `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">` +
           `<input type="hidden" name="kind" value="${e.kind}">` +
           `<input type="hidden" name="id" value="${e.id}">` +
@@ -485,6 +492,24 @@ function signInGroup(title: string, headers: string[], entries: SignInEntry[], c
   );
 }
 
+const MARK_TAG: Record<'away' | 'retired', string> = { away: 'marked away', retired: 'retired' };
+
+/**
+ * The buttons that mark a computer the owner knows is off. Away keeps its waiting pages in one grey line on
+ * the Overview; retired hides them. Either holds until the computer's next sync.
+ */
+function markForm(id: number, mark: 'away' | 'retired' | null, csrf: string): string {
+  const buttons =
+    mark === null
+      ? `<button type="submit" name="mark" value="away">Mark away</button><button type="submit" name="mark" value="retired">Retire</button>`
+      : `<button type="submit" name="mark" value="clear">Clear mark</button>`;
+  return (
+    `<form method="post" action="/sign-ins/mark">` +
+    `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">` +
+    `<input type="hidden" name="id" value="${id}">${buttons}</form>`
+  );
+}
+
 /**
  * The Sign-ins page (spec 3.5): Claude apps, tokens and browsers, each with a Disconnect button.
  * `currentSessionId` is the browser making the request, taken from its cookie, so "this browser"
@@ -508,8 +533,9 @@ export function signInsPage(db: Db, csrf: string, currentSessionId: number): str
     (t): SignInEntry => ({
       kind: 'token',
       id: t.id,
+      ...(t.scope === 'ingest' ? { more: markForm(t.id, t.mark, csrf) } : {}),
       cells: [
-        escapeHtml(t.label),
+        escapeHtml(t.label) + (t.mark === null ? '' : ` <span class="tag">${MARK_TAG[t.mark]}</span>`),
         `<span class="tag">${escapeHtml(TOKEN_KIND[t.scope] ?? t.scope)}</span>`,
         timeTag(t.created_at),
         maybeTime(t.last_used_at),
@@ -530,7 +556,8 @@ export function signInsPage(db: Db, csrf: string, currentSessionId: number): str
     active: 'sign-ins',
     csrf,
     body:
-      `<h1>Sign-ins</h1><p class="intro">Every way into the hub. Disconnecting asks once more first.</p>` +
+      `<h1>Sign-ins</h1><p class="intro">Every way into the hub. Disconnecting asks once more first. ` +
+      `Mark a computer away or retired when you know it will be off; the mark clears at its next sync.</p>` +
       `<form method="post" action="/sign-ins/code" class="actions">` +
       `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">` +
       `<button type="submit" name="purpose" value="device">Add a computer</button>` +
@@ -671,6 +698,16 @@ export function disconnectNotFoundPage(csrf: string): string {
     active: 'sign-ins',
     csrf,
     body: `<h1>No such sign-in</h1><p>Nothing was disconnected. <a href="/sign-ins">All sign-ins</a></p>`,
+  });
+}
+
+/** The 404 for a mark that names no connected computer. It says nothing about what is stored. */
+export function markNotFoundPage(csrf: string): string {
+  return pageShell({
+    title: 'Not found',
+    active: 'sign-ins',
+    csrf,
+    body: `<h1>No such computer</h1><p>Nothing was marked. <a href="/sign-ins">All sign-ins</a></p>`,
   });
 }
 

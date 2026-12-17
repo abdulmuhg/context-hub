@@ -6,7 +6,12 @@ import { openDb, SCHEMA_VERSION, type Db } from '../src/db.js';
 import { projectsNeedingPage } from '../src/digest-store.js';
 
 /** Undoes migration 14 (the waitlist), for the same rewinds. */
+function unmigrate15(db: Db): void {
+  for (const c of ['heartbeat_at', 'mark', 'marked_at']) db.exec(`ALTER TABLE tokens DROP COLUMN ${c}`);
+}
+
 function unmigrate14(db: Db): void {
+  unmigrate15(db);
   db.exec('DROP TABLE waitlist');
 }
 
@@ -220,6 +225,23 @@ describe('migration 14', () => {
     const db = openDb(path);
     db.prepare("INSERT INTO waitlist(email, created_at) VALUES ('a@b.co', '2026-11-15T00:00:00Z')").run();
     expect(db.prepare('SELECT COUNT(*) AS n FROM waitlist').get()).toEqual({ n: 1 });
+    db.close();
+  });
+});
+
+describe('migration 15', () => {
+  it("adds a computer's heartbeat and mark, empty for the computers already connected", () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hub-db-')), 'hub.sqlite');
+    const old = openDb(path);
+    unmigrate15(old);
+    old.prepare("INSERT INTO tokens(label, scope, hash, created_at) VALUES ('pc', 'ingest', 'h', '2026-12-01T00:00:00Z')").run();
+    old.pragma('user_version = 14');
+    old.close();
+    const db = openDb(path);
+    expect(db.prepare('SELECT label, heartbeat_at, mark, marked_at FROM tokens').all()).toEqual([
+      { label: 'pc', heartbeat_at: null, mark: null, marked_at: null },
+    ]);
+    expect(() => db.prepare("UPDATE tokens SET mark = 'gone'").run()).toThrow(/CHECK/);
     db.close();
   });
 });

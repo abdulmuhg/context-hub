@@ -106,6 +106,8 @@ export function recordSyncRun(
     db.prepare(
       'INSERT INTO sync_runs(token_id, finished_at, uploaded, unchanged, errors, received_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(r.tokenId, r.finishedAt, r.uploaded, r.unchanged, r.errors, now);
+    // A computer marked away or retired that syncs is back.
+    db.prepare('UPDATE tokens SET mark = NULL, marked_at = NULL WHERE id = ?').run(r.tokenId);
     if (r.pagesLeft !== undefined) {
       db.prepare('DELETE FROM page_skips WHERE token_id = ?').run(r.tokenId);
       const insert = db.prepare(
