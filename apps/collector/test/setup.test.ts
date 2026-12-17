@@ -64,12 +64,21 @@ describe('hub setup', () => {
       '✓ Slash commands installed (6)',
       '✓ Connected to https://hub.test as "my-mac"',
       '✓ Auto sync on (runs when a Claude Code session ends)',
+      '✓ Heartbeat on (tells the hub every hour that this computer is on)',
       SUMMARIES,
     ]);
     expect(loadConfig(io.hubDir).setup_version).toBe('dev');
     expect(loadToken(io.hubDir)).toBe('chub_new');
     expect(requests[0]!.body).toEqual({ code: 'ABCD-EFGH', name: 'test-host' });
     expect(JSON.parse(readFileSync(settingsPath(), 'utf8')).hooks.SessionEnd[0].hooks[0].command).toBe(hook());
+  });
+
+  it('says so when the hourly heartbeat cannot be set up, and still turns auto sync on', async () => {
+    io.platform = 'linux';
+    io.runSchedule = () => ({ status: null, stdout: '', error: new Error('spawnSync crontab ENOENT') });
+    expect(await setup('--code', 'ABCD-EFGH')).toBe(0);
+    expect(out).toContain('✓ Auto sync on (runs when a Claude Code session ends)');
+    expect(out).toContain("! Couldn't set up the hourly heartbeat: Couldn't run crontab: spawnSync crontab ENOENT");
   });
 
   it('a run without a code, then one with a code, still counts as the first install and turns auto sync on', async () => {
