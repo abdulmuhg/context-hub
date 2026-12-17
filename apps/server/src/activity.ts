@@ -133,15 +133,15 @@ export function recordUploader(db: Db, projectKey: string, tokenId: number, now:
 }
 
 /** The computers, not revoked, that upload this project's sessions, each with its last reported sync. Latest sync first. */
-export function projectUploaders(db: Db, projectKey: string): { label: string; lastSync: string | null }[] {
+export function projectUploaders(db: Db, projectKey: string): { id: number; label: string; lastSync: string | null }[] {
   return db
     .prepare(
-      `SELECT t.label, (SELECT MAX(r.finished_at) FROM sync_runs r WHERE r.token_id = t.id) AS lastSync
+      `SELECT t.id, t.label, (SELECT MAX(r.finished_at) FROM sync_runs r WHERE r.token_id = t.id) AS lastSync
        FROM project_uploaders u JOIN tokens t ON t.id = u.token_id
        WHERE u.project_key = ? AND t.revoked_at IS NULL
        ORDER BY lastSync IS NULL, lastSync DESC, t.label`,
     )
-    .all(projectKey) as { label: string; lastSync: string | null }[];
+    .all(projectKey) as { id: number; label: string; lastSync: string | null }[];
 }
 
 /** The most recent run across all tokens. */
