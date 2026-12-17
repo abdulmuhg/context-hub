@@ -176,6 +176,43 @@ export function listProjects(db: Db): ProjectSummary[] {
     .all() as ProjectSummary[];
 }
 
+/**
+ * Sessions per project per UTC day, by last activity, for the `days` days ending with the day of
+ * `now`, oldest first. Notes files (source "doc") and sub-sessions are left out, as in listProjects.
+ */
+export function projectSessionsByDay(db: Db, now: string, days: number): Map<string, number[]> {
+  const d = new Date(now);
+  const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const from = new Date(today - (days - 1) * 86_400_000).toISOString();
+  const to = new Date(today + 86_400_000).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT p.key, substr(s.last_activity_at, 1, 10) AS day, COUNT(*) AS n
+       FROM sessions s JOIN projects p ON p.id = s.project_id
+       WHERE s.parent IS NULL AND s.source <> 'doc' AND s.last_activity_at >= ? AND s.last_activity_at < ?
+       GROUP BY p.key, day`,
+    )
+    .all(from, to) as { key: string; day: string; n: number }[];
+  const out = new Map<string, number[]>();
+  for (const r of rows) {
+    const i = Math.round((Date.parse(`${r.day}T00:00:00Z`) - Date.parse(from)) / 86_400_000);
+    if (i < 0 || i >= days) continue;
+    const series = out.get(r.key) ?? new Array<number>(days).fill(0);
+    series[i] = (series[i] ?? 0) + r.n;
+    out.set(r.key, series);
+  }
+  return out;
+}
+
+/** Keys of projects whose state page is out of date because a session changed after it was written. */
+export function staleProjectKeys(db: Db): Set<string> {
+  return new Set(
+    (db.prepare('SELECT p.key FROM project_states ps JOIN projects p ON p.id = ps.project_id WHERE ps.dirty = 1').all() as { key: string }[]).map(
+      (r) => r.key,
+    ),
+  );
+}
+
 export type Resolved = { ok: true; id: number; key: string } | { ok: false; candidates: string[] };
 
 export function resolveProject(db: Db, input: string): Resolved {

@@ -96,7 +96,34 @@ interface Computer {
 }
 
 /** Why a computer is not expected to write pages now. */
-type Quiet = 'retired' | 'marked' | 'off' | 'idle' | 'away';
+export type Quiet = 'retired' | 'marked' | 'off' | 'idle' | 'away';
+
+/** A connected computer as the Computers page and the side panel show it. */
+export interface ComputerView {
+  id: number;
+  label: string;
+  lastSync: string | null;
+  heartbeat: string | null;
+  mark: 'away' | 'retired' | null;
+  /** Null while the computer is expected to sync soon. */
+  quiet: Quiet | null;
+  /** The newest of its last sync and its last "I'm here". */
+  lastHeard: string | null;
+}
+
+/** Every connected (upload-token) computer that is not disconnected, most recently heard from first. */
+export function listComputers(db: Db, now: string): ComputerView[] {
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.label, (SELECT MAX(r.finished_at) FROM sync_runs r WHERE r.token_id = t.id) AS lastSync,
+         t.heartbeat_at AS heartbeat, t.mark
+       FROM tokens t WHERE t.scope = 'ingest' AND t.revoked_at IS NULL`,
+    )
+    .all() as Computer[];
+  return rows
+    .map((c) => ({ ...c, quiet: quietness(c, now), lastHeard: later(c.heartbeat, c.lastSync) }))
+    .sort((a, b) => (b.lastHeard ?? '').localeCompare(a.lastHeard ?? '') || a.id - b.id);
+}
 
 const later = (a: string | null, b: string | null): string | null => (a === null ? b : b === null || a > b ? a : b);
 
