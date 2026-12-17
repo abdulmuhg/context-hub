@@ -60,36 +60,23 @@ const issue = (p: Problem, fix = '', when = true): string => {
   );
 };
 
-/** A status pill: a dot, a label and its value. `tone` is ok, bad or warn; links are trusted. */
-const pill = (text: string, tone = '', href = ''): string => {
-  const inner = `<span class="dot" aria-hidden="true"></span>${text}`;
-  return `<li class="pill${tone ? ` ${tone}` : ''}">${href ? `<a href="${href}">${inner}</a>` : inner}</li>`;
-};
-
-/** The strip of status pills at the top of the Feed: health first, then sync, backup, spend and counts. */
-function pills(h: Health): string {
+/** Sync, backup and what the hub holds, as quiet lines in the side panel. A dot turns red when its part has a problem. */
+function statusPanel(h: Health): string {
   const sync = h.cards.lastSync;
   const backup = h.cards.lastBackup;
-  const count = h.problems.length;
-  const syncBad = h.problems.some((p) => p.kind.startsWith('sync-'));
-  const backupBad = h.problems.some((p) => p.kind.startsWith('backup-'));
+  const tone = (none: boolean, prefix: string): string =>
+    none ? '' : h.problems.some((p) => p.kind.startsWith(prefix)) ? ' bad' : ' ok';
   const offsite =
     backup === null || !backup.offsite_configured ? '' : backup.offsite_ok === true ? ' &middot; off-site' : ' &middot; not off-site';
-  const awayCount = h.away.filter((p) => p.kind === 'computer-away').length;
-  const sessions = h.cards.sessions;
-  const projects = h.cards.projects;
+  const row = (name: string, value: string, dot: string): string =>
+    `<li><span class="dot${dot}" aria-hidden="true"></span><span class="name">${name}</span><span class="muted">${value}</span></li>`;
+  const { sessions, projects } = h.cards;
   return (
-    `<ul class="pills" aria-label="Status">` +
-    (h.healthy ? pill('Healthy', 'ok') : pill(`${count} problem${count === 1 ? '' : 's'}`, 'bad', '#notifications')) +
-    pill(sync === null ? 'No sync yet' : `Sync ${timeTag(sync.finishedAt, 'ago')}`, syncBad ? 'bad' : '') +
-    pill(backup === null ? 'No backup yet' : `Backup ${timeTag(backup.finished_at, 'ago')}${offsite}`, backupBad ? 'bad' : '') +
-    (awayCount === 0 ? '' : pill(`${awayCount} computer${awayCount === 1 ? '' : 's'} away`, 'warn', '/computers')) +
-    (h.notices.length === 0
-      ? ''
-      : pill(`${h.notices.length} summar${h.notices.length === 1 ? 'y' : 'ies'} refused`, 'warn', '#notifications')) +
-    pill(`Spend today ${formatUsd(h.cards.spend.today.micro_usd)}`) +
-    pill(`${sessions} session${sessions === 1 ? '' : 's'} &middot; ${projects} project${projects === 1 ? '' : 's'}`) +
-    `</ul>`
+    `<section class="card panel"><h2>Status</h2><ul class="mini">` +
+    row('Sync', sync === null ? 'not yet' : timeTag(sync.finishedAt, 'ago'), tone(sync === null, 'sync-')) +
+    row('Backup', backup === null ? 'not yet' : `${timeTag(backup.finished_at, 'ago')}${offsite}`, tone(backup === null, 'backup-')) +
+    row('Stored', `${sessions} session${sessions === 1 ? '' : 's'} &middot; ${projects} project${projects === 1 ? '' : 's'}`, '') +
+    `</ul></section>`
   );
 }
 
@@ -387,7 +374,7 @@ function waitlistPanel(db: Db): string {
 /** How many feed lines the Feed shows before the link to the full Activity log. */
 const FEED_ROWS = 25;
 
-/** The Feed (home page): status pills, the latest activity grouped by day, and the side panel. */
+/** The Feed (home page): the latest activity grouped by day, and the side panel. */
 export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, q: ActivityQuery = DEFAULT_QUERY): string {
   const health = computeHealth(db, cfg, now);
   const projects = activityProjects(db);
@@ -404,7 +391,7 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
     health.notices.length === 0 ? '' : plural(health.notices.length, 'notice', 'notices'),
   ].filter((c) => c !== '');
   // Problems, away computers and refused summaries wait in one box that stays closed until the owner opens it:
-  // the pills already say whether anything is wrong, and most of it fixes itself at the next sync.
+  // its red count is the one sign on the page that something is wrong, and most of it fixes itself at the next sync.
   const notifications =
     counts.length === 0
       ? ''
@@ -429,7 +416,6 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
     csrf,
     body:
       `<h1 class="sr">Feed</h1>` +
-      pills(health) +
       `<div class="workbench">` +
       `<section class="card feed-card"><div class="feed-head"><h2>Activity</h2>${feedFilters('/', query, projects)}</div>` +
       activityChart(dailyActivity(db, now, CHART_DAYS, query.project ?? undefined), query.project) +
@@ -439,6 +425,7 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
       notifications +
       computersPanel(db, now) +
       spendPanel(db, health, now, cfg.dailyBudgetUsd) +
+      statusPanel(health) +
       (cfg.landing ? waitlistPanel(db) : '') +
       version +
       `</aside></div>`,

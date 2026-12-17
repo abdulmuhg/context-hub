@@ -72,30 +72,51 @@ export function sendPage(res: ServerResponse, status: number, title: string, inn
 
 export type NavKey = 'feed' | 'projects' | 'computers' | 'access';
 
-const NAV: ReadonlyArray<{ key: NavKey; href: string; label: string }> = [
-  { key: 'feed', href: '/', label: 'Feed' },
-  { key: 'projects', href: '/projects', label: 'Projects' },
-  { key: 'computers', href: '/computers', label: 'Computers' },
-  { key: 'access', href: '/sign-ins', label: 'Access' },
+const icon = (paths: string): string => `<svg ${ICON_ATTRS}>${paths}</svg>`;
+
+const NAV: ReadonlyArray<{ key: NavKey; href: string; label: string; icon: string }> = [
+  { key: 'feed', href: '/', label: 'Feed', icon: icon('<path d="M22 12h-4l-3 8L9 4l-3 8H2"/>') },
+  {
+    key: 'projects',
+    href: '/projects',
+    label: 'Projects',
+    icon: icon('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+  },
+  {
+    key: 'computers',
+    href: '/computers',
+    label: 'Computers',
+    icon: icon('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
+  },
+  {
+    key: 'access',
+    href: '/sign-ins',
+    label: 'Access',
+    icon: icon('<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-5-1 2 2"/>'),
+  },
 ];
 
+const SIGN_OUT_ICON = icon('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>');
+
 /**
- * The signed-in page: a top bar with the name, the page tabs, the theme switch and Sign out, then
- * `body`. On a phone the tabs move to their own row and scroll sideways. `body` is trusted HTML the
- * caller has already escaped.
+ * The signed-in page: a sidebar with the name, the pages, the theme switch and Sign out, then `body`.
+ * Narrower screens keep only the icons; on a phone the pages become a bar along the bottom. `body`
+ * is trusted HTML the caller has already escaped.
  */
 export function pageShell(o: { title: string; active: NavKey; csrf: string; body: string }): string {
   const links = NAV.map(
-    (n) => `<a href="${n.href}"${n.key === o.active ? ' aria-current="page"' : ''}>${n.label}</a>`,
+    (n) =>
+      `<a href="${n.href}" title="${n.label}"${n.key === o.active ? ' aria-current="page"' : ''}>${n.icon}<span class="nav-label">${n.label}</span></a>`,
   ).join('');
   return (
-    `<!doctype html><html lang="en"><head>${head(`${o.title} - context-hub`)}</head><body>` +
-    `<header class="appbar"><div class="appbar-inner"><a class="brand" href="/">context-hub</a>` +
-    `<nav class="tabs" aria-label="Pages">${links}</nav>` +
-    `<div class="appbar-actions">${THEME_BUTTON}` +
-    `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${escapeHtml(o.csrf)}"><button type="submit" class="quiet">Sign out</button></form></div>` +
-    `</div></header>` +
-    `<main class="content">${o.body}</main></body></html>`
+    `<!doctype html><html lang="en"><head>${head(`${o.title} - context-hub`)}</head><body><div class="shell">` +
+    `<header class="sidebar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ch</span><span class="brand-name">context-hub</span></a>` +
+    `<nav class="nav" aria-label="Pages">${links}</nav>` +
+    `<div class="sidebar-foot">${THEME_BUTTON}` +
+    `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${escapeHtml(o.csrf)}">` +
+    `<button type="submit" class="quiet sign-out" title="Sign out">${SIGN_OUT_ICON}<span class="nav-label">Sign out</span></button></form></div>` +
+    `</header>` +
+    `<main class="content">${o.body}</main></div></body></html>`
   );
 }
 

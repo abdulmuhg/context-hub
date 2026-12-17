@@ -452,7 +452,7 @@ describe('marking a computer away or retired', () => {
     expect(html).toContain('<span class="dot warn" aria-hidden="true"></span>away</span>');
     // Most recently heard from first.
     expect(html.indexOf('>desk<')).toBeLessThan(html.indexOf('>old-laptop<'));
-    expect(html).toMatch(/<a href="\/computers" aria-current="page">Computers<\/a>/);
+    expect(html).toMatch(/<a href="\/computers" title="Computers" aria-current="page">/);
   });
 
   it('answers a plain 404 and marks nothing for a read token, a revoked token, an odd id or an unknown mark', async () => {

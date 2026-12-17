@@ -324,7 +324,8 @@ describe('the Projects page', () => {
     expect(html).toContain('aria-label="2 sessions active in the last 14 days"');
     // A project quiet for 40 days still gets its chart, all empty.
     expect(html).toContain('aria-label="0 sessions active in the last 14 days"');
-    expect(html.match(/<rect /g)).toHaveLength(28);
+    // Two charts of 14 bars each; the Computers icon in the sidebar draws its own, self-closed rect.
+    expect(html.match(/<\/rect>/g)).toHaveLength(28);
     expect(html).toContain('<span class="flag warn">page out of date</span>');
     // Bar heights are attributes, never inline styles, which the CSP would block.
     expect(html).not.toMatch(/\sstyle=/);
