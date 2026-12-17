@@ -3,6 +3,7 @@ import type { PageviewCapture } from '../analytics.js';
 import type { Db } from '../db.js';
 import type { AuthLimiter } from '../ratelimit.js';
 import { consumeConnectCode, createConnectCode, revokeGrant } from '../oauth/store.js';
+import { markComputer } from '../devices.js';
 import { revokeToken } from '../tokens.js';
 import { addToWaitlist, normalizeEmail } from '../waitlist.js';
 import { isAsset, serveAsset } from './assets.js';
@@ -15,6 +16,7 @@ import {
   disconnectConfirmPage,
   disconnectNotFoundPage,
   findDisconnectTarget,
+  markNotFoundPage,
   overviewPage,
   parseActivityQuery,
   projectNotFoundPage,
@@ -82,7 +84,7 @@ function projectKeyFrom(path: string): string | null {
 }
 
 /** The POST forms the dashboard owns. `/sign-ins/disconnect` is Task 8's; it is listed so no POST path is ambiguous. */
-const ACTIONS = new Set(['/logout', '/sign-ins/disconnect', '/sign-ins/code']);
+const ACTIONS = new Set(['/logout', '/sign-ins/disconnect', '/sign-ins/code', '/sign-ins/mark']);
 
 /** LANDING: unset, empty or `off` is off, `on` is on, anything else is a mistake worth stopping for. */
 export function parseLanding(raw: string | undefined): boolean {
@@ -190,6 +192,17 @@ function disconnect(res: ServerResponse, form: URLSearchParams, session: WebSess
   redirectTo(res, '/sign-ins');
 }
 
+/** Marks a connected computer away or retired, or clears the mark. Anything else, or an id naming no live computer, is a 404 that marks nothing. */
+function mark(res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
+  const raw = form.get('id') ?? '';
+  const value = form.get('mark');
+  const choice = value === 'away' || value === 'retired' ? value : value === 'clear' ? null : undefined;
+  // Digits only and a safe size, so nothing odd reaches the bind parameter.
+  const ok = /^\d{1,15}$/.test(raw) && choice !== undefined && markComputer(ctx.db, Number(raw), choice, ctx.now());
+  if (!ok) return sendDocument(res, 404, markNotFoundPage(session.csrf));
+  redirectTo(res, '/sign-ins');
+}
+
 /** Issues a one-time code of the asked purpose and shows it once; any other purpose is a 400 and stores nothing. */
 function issueCode(req: IncomingMessage, res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
   const purpose = form.get('purpose');
@@ -238,6 +251,10 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     }
     if (path === '/sign-ins/disconnect') {
       disconnect(res, form, session, ctx);
+      return true;
+    }
+    if (path === '/sign-ins/mark') {
+      mark(res, form, session, ctx);
       return true;
     }
     if (path === '/sign-ins/code') {

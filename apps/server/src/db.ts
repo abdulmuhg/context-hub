@@ -282,6 +282,13 @@ const MIGRATIONS: string[] = [
   -- Email addresses left on the landing page's waitlist form; only written when LANDING is on.
   CREATE TABLE waitlist (email TEXT PRIMARY KEY, created_at TEXT NOT NULL);
   `,
+  `
+  -- A computer's last "I'm here" (POST /api/heartbeat), and the owner's mark for a computer known to be off.
+  -- The mark holds until the computer's next sync run.
+  ALTER TABLE tokens ADD COLUMN heartbeat_at TEXT;
+  ALTER TABLE tokens ADD COLUMN mark TEXT CHECK (mark IN ('away', 'retired'));
+  ALTER TABLE tokens ADD COLUMN marked_at TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

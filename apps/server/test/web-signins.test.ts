@@ -403,3 +403,62 @@ describe('Disconnect across sites', () => {
     expect(listTokens(db)[0]!.revoked_at).toBe(null);
   });
 });
+
+describe('marking a computer away or retired', () => {
+  const markOf = (id: number) => listTokens(db).find((t) => t.id === id)!.mark;
+  const mark = (id: number | string, value: string, over: { csrf?: string } = {}) =>
+    post('/sign-ins/mark', { csrf: over.csrf ?? csrfOf(), id: String(id), mark: value });
+
+  it('offers Mark away and Retire on upload tokens only', async () => {
+    const { id } = createToken(db, 'collector', 'ingest', ago(4 * HOUR));
+    createToken(db, 'laptop', 'read', ago(2 * HOUR));
+    const html = await page('/sign-ins');
+    expect(html.match(/action="\/sign-ins\/mark"/g)).toHaveLength(1);
+    expect(html).toContain(`name="id" value="${id}"><button type="submit" name="mark" value="away">Mark away</button>`);
+    expect(html).toContain('value="retired">Retire</button>');
+  });
+
+  it('marks the computer, shows the mark beside its name and offers to clear it', async () => {
+    const { id } = createToken(db, 'collector', 'ingest', ago(4 * HOUR));
+    const res = await mark(id, 'retired');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/sign-ins');
+    expect(markOf(id)).toBe('retired');
+    const html = await page('/sign-ins');
+    expect(html).toContain('collector <span class="tag">retired</span>');
+    expect(html).toContain('value="clear">Clear mark</button>');
+    expect(html).not.toContain('>Mark away<');
+
+    expect((await mark(id, 'clear')).status).toBe(302);
+    expect(markOf(id)).toBeNull();
+    expect((await mark(id, 'away')).status).toBe(302);
+    expect(markOf(id)).toBe('away');
+  });
+
+  it('answers a plain 404 and marks nothing for a read token, a revoked token, an odd id or an unknown mark', async () => {
+    const { id } = createToken(db, 'collector', 'ingest', ago(4 * HOUR));
+    const readToken = createToken(db, 'laptop', 'read', ago(2 * HOUR)).id;
+    const gone = createToken(db, 'old-pc', 'ingest', ago(2 * HOUR)).id;
+    db.prepare('UPDATE tokens SET revoked_at = ? WHERE id = ?').run(ago(HOUR), gone);
+    for (const [target, value] of [
+      [readToken, 'away'],
+      [gone, 'away'],
+      ['1e3', 'away'],
+      ['99999999999999999999', 'away'],
+      [id, 'gone'],
+      [id, ''],
+    ] as const) {
+      const res = await mark(target, value);
+      expect(res.status).toBe(404);
+      expect(await res.text()).toContain('Nothing was marked');
+    }
+    expect(listTokens(db).map((t) => t.mark)).toEqual([null, null, null]);
+  });
+
+  it('answers 403 and marks nothing without the right csrf field or a session', async () => {
+    const { id } = createToken(db, 'collector', 'ingest', ago(4 * HOUR));
+    expect((await mark(id, 'away', { csrf: 'wrong' })).status).toBe(403);
+    expect((await post('/sign-ins/mark', { id: String(id), mark: 'away' }, { cookie: null })).status).toBe(403);
+    expect(markOf(id)).toBeNull();
+  });
+});

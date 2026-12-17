@@ -5,7 +5,7 @@ import { isTrigger, stripSecrets, TRIGGER_HEADER, type DigestBody, type HashedSe
 import { forgetActivityForProject, forgetActivityForSession, logActivitySafe, recordSyncRun, recordUploader, type PageLeft } from './activity.js';
 import { installScript, installScriptPs1 } from './client-dist.js';
 import type { Db } from './db.js';
-import { cleanDeviceName, exchangeDeviceCode } from './devices.js';
+import { cleanDeviceName, exchangeDeviceCode, recordHeartbeat } from './devices.js';
 import { lineSink, logger as sharedLogger, type Logger } from './logger.js';
 import { AuthLimiter } from './ratelimit.js';
 import { deleteProjectState, okDigestsForProject, pageInputs, projectsNeedingPage, saveComputerOutcome, savePageIfVersion } from './digest-store.js';
@@ -289,6 +289,15 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
       }
       res.setHeader('Cache-Control', 'no-store');
       return send(res, 200, made);
+    }
+
+    // A computer's periodic "I'm here", sent even when it has nothing to upload, so the Overview can tell idle from off.
+    if (path === '/api/heartbeat' && method === 'POST') {
+      const credential = authorise(req, res, ['ingest']);
+      recordHeartbeat(db, (credential as Extract<Credential, { kind: 'bearer' }>).id, now().toISOString());
+      drainBody(res);
+      res.writeHead(204);
+      return void res.end();
     }
 
     if (path === '/api/sync-runs' && method === 'POST') {

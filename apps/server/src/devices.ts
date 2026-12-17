@@ -25,3 +25,22 @@ export function exchangeDeviceCode(
     return made;
   })();
 }
+
+/** Notes that a computer said "I'm here" now: it is switched on, whether or not it has anything to upload. */
+export function recordHeartbeat(db: Db, tokenId: number, now: string): void {
+  db.prepare('UPDATE tokens SET heartbeat_at = ? WHERE id = ?').run(now, tokenId);
+}
+
+/** What the owner can say about a computer they know is off: away for a while, or retired for good. */
+export type ComputerMark = 'away' | 'retired';
+
+/**
+ * Sets or clears (null) the owner's mark on a connected computer. The mark holds until the
+ * computer's next sync run. False when the id names no live upload token.
+ */
+export function markComputer(db: Db, tokenId: number, mark: ComputerMark | null, now: string): boolean {
+  const info = db
+    .prepare("UPDATE tokens SET mark = ?, marked_at = ? WHERE id = ? AND scope = 'ingest' AND revoked_at IS NULL")
+    .run(mark, mark === null ? null : now, tokenId);
+  return info.changes === 1;
+}

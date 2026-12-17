@@ -233,6 +233,13 @@ written to `~/.claude/settings.json` and `~/.gemini/config/hooks.json`; other
 settings and hooks there are left alone, and backups are saved as
 `*.hub-backup`.
 
+`hub auto on` also has the computer tell the hub once an hour that it is on
+(`hub ping`), so the dashboard can tell a computer that is idle from one that
+is switched off. It uses Task Scheduler on Windows, a LaunchAgent on macOS and
+a crontab line elsewhere; `hub auto off` removes it, and `hub auto status`
+says whether it is set up. A computer whose collector predates this sends no
+heartbeat, and the dashboard keeps judging it by its last sync.
+
 Codex has no such hook; keep running `hub sync` for it.
 
 **Start each Claude Code or Antigravity session inside the project's folder.**
@@ -280,7 +287,7 @@ the browser stays signed in for 30 days.
 | **Overview** | Healthy or Needs attention, counts, the last sync, the last backup (and whether it reached off-site storage), anything wrong right now, recent activity, and the running version. A **Model spend** card shows what the hub's own fallback key spent today (UTC day), the calls made today and the last 30 days, and the daily limit when one is set. `hub-admin usage [--days N]` gives the same per day, by kind and by project. |
 | **Activity** | Everything saved into the hub and read from it over the last 30 days, and by whom. Under a computer's name it says what started the upload: a terminal, `/hub-sync`, auto sync, or no terminal (anything else, such as a script). |
 | **Projects** | Every project and its summary; open one for its full briefing, recent sessions and notes, and its documents. |
-| **Sign-ins** | Every way in: Claude apps, tokens and browsers, each with a **Disconnect** that asks once and says what breaks. |
+| **Sign-ins** | Every way in: Claude apps, tokens and browsers, each with a **Disconnect** that asks once and says what breaks. A computer can also be marked **away** (its pages wait quietly) or **retired** (its pages fold into one line); the mark clears by itself at its next sync. |
 
 ## Sign-in codes
 

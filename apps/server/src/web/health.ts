@@ -20,7 +20,10 @@ export interface Health {
   healthy: boolean;
   problems: Problem[];
   notices: Problem[];
-  /** One line per away computer (or set of them), with the project pages that wait for its next sync. Never a problem. */
+  /**
+   * One line per away computer (or set of them), with the project pages that wait for its next sync, then one
+   * line per retired one. Never a problem.
+   */
   away: Problem[];
   cards: {
     projects: number;
@@ -41,6 +44,13 @@ export const SYNC_QUIET_MS = 3 * 24 * 60 * 60_000;
  * Pages that only away computers can write are expected to wait, so they are not problems.
  */
 const AWAY_MS = 24 * 60 * 60_000;
+/**
+ * A computer that says "I'm here" every hour (a collector new enough to) and has not for this long is
+ * switched off. One that still says it but has not synced is on and idle.
+ */
+const OFF_MS = 3 * 60 * 60_000;
+/** What a computer said when it left a page describes that one run; after this long it is no longer shown. */
+const LEFTOVER_MS = 3 * 24 * 60 * 60_000;
 /** No backup finished in this long means the backup is missing or late. */
 export const BACKUP_LATE_MS = 26 * 60 * 60_000;
 
@@ -75,6 +85,53 @@ const digestLines = (db: Db, status: 'failed' | 'refused'): DigestLine[] =>
     .all(status) as DigestLine[];
 
 const reason = (error: string | null): string => error ?? 'no reason was recorded';
+
+interface Computer {
+  id: number;
+  label: string;
+  lastSync: string | null;
+  /** The last "I'm here"; null for a collector too old to send one. */
+  heartbeat: string | null;
+  mark: 'away' | 'retired' | null;
+}
+
+/** Why a computer is not expected to write pages now. */
+type Quiet = 'retired' | 'marked' | 'off' | 'idle' | 'away';
+
+const later = (a: string | null, b: string | null): string | null => (a === null ? b : b === null || a > b ? a : b);
+
+/**
+ * Null for a computer expected to sync soon. An owner's mark wins. A computer that says "I'm here" is off once
+ * it stops, and idle while it says it without syncing for a day. One too old to say it falls back to its syncs.
+ */
+function quietness(c: Computer, now: string): Quiet | null {
+  if (c.mark === 'retired') return 'retired';
+  if (c.mark === 'away') return 'marked';
+  const quietDay = c.lastSync !== null && olderThan(now, c.lastSync, AWAY_MS);
+  if (c.heartbeat === null) return quietDay ? 'away' : null;
+  if (olderThan(now, later(c.heartbeat, c.lastSync) as string, OFF_MS)) return 'off';
+  return quietDay ? 'idle' : null;
+}
+
+const joinNames = (names: string[]): string => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** The Away box line for pages that wait on these computers, all of them quiet and none retired. */
+function awayLine(computers: Computer[], pages: { text: string; at?: string }[], quietOf: (c: Computer) => Quiet | null): Problem {
+  const one = computers.length === 1;
+  const count = `${pages.length} project page${pages.length === 1 ? '' : 's'} wait${pages.length === 1 ? 's' : ''} for ${one ? 'its next sync' : 'the next sync of any of them'}.`;
+  const base = { kind: 'computer-away', details: pages };
+  if (!one) {
+    const latest = computers.map((c) => c.lastSync).reduce(later, null);
+    const text = `${joinNames(computers.map((c) => c.label))} are away: ${count}`;
+    return latest === null ? { ...base, text } : { ...base, text: `${text} Latest sync`, at: latest };
+  }
+  const c = computers[0]!;
+  const q = quietOf(c);
+  if (q === 'off') return { ...base, text: `${c.label} is switched off: ${count} Last seen`, at: later(c.heartbeat, c.lastSync) as string };
+  const state = q === 'marked' ? 'is marked away' : q === 'idle' ? 'is on but has not synced for a day' : 'is away';
+  const text = `${c.label} ${state}: ${count}`;
+  return c.lastSync === null ? { ...base, text } : { ...base, text: `${text} Last synced`, at: c.lastSync };
+}
 
 /**
  * Everything the Overview page says about the hub's health, read from the database, the backup
@@ -139,33 +196,46 @@ export function computeHealth(db: Db, cfg: WebConfig, now: string): Health {
   // Each project page that is behind, with what the computers last said about it. A computer's
   // report from before the page fell behind is about an earlier gap, so it is not used.
   const lastSkip = db.prepare(
-    `SELECT k.token_id AS tokenId, COALESCE(t.label, 'a computer') AS actor, k.reason FROM page_skips k LEFT JOIN tokens t ON t.id = k.token_id
+    `SELECT k.token_id AS tokenId, COALESCE(t.label, 'a computer') AS actor, k.reason, k.at FROM page_skips k LEFT JOIN tokens t ON t.id = k.token_id
      WHERE k.project_key = ? AND (? IS NULL OR k.at >= ?) ORDER BY k.at DESC LIMIT 1`,
   );
   const computer = db.prepare(
-    `SELECT t.id, t.label, (SELECT MAX(r.finished_at) FROM sync_runs r WHERE r.token_id = t.id) AS lastSync
+    `SELECT t.id, t.label, (SELECT MAX(r.finished_at) FROM sync_runs r WHERE r.token_id = t.id) AS lastSync,
+       t.heartbeat_at AS heartbeat, t.mark
      FROM tokens t WHERE t.id = ? AND t.revoked_at IS NULL`,
   );
-  type Computer = { id: number; label: string; lastSync: string | null };
-  const isAway = (c: Computer): boolean => c.lastSync !== null && olderThan(now, c.lastSync, AWAY_MS);
-  // Pages that wait only on away computers, grouped by those computers so one line covers them all.
+  const quietOf = (c: Computer): Quiet | null => quietness(c, now);
+  // Pages that wait only on quiet computers, grouped by those computers so one line covers them all.
   const waiting = new Map<string, { computers: Computer[]; pages: { text: string; at?: string }[] }>();
+  const retired = new Map<string, { computers: Computer[]; pages: number }>();
+  const keyOf = (list: Computer[]): string =>
+    list
+      .map((c) => c.id)
+      .sort((a, b) => a - b)
+      .join(',');
   for (const page of pagesBehind(db)) {
-    const skip = lastSkip.get(page.key, page.since, page.since) as { tokenId: number; actor: string; reason: string } | undefined;
-    const uploaders = projectUploaders(db, page.key);
-    const skipper = skip === undefined ? undefined : (computer.get(skip.tokenId) as Computer | undefined);
+    const found = lastSkip.get(page.key, page.since, page.since) as { tokenId: number; actor: string; reason: string; at: string } | undefined;
+    // An old note still says which computer claimed the page, but its reason is no longer shown.
+    const skip = found !== undefined && !olderThan(now, found.at, LEFTOVER_MS) ? found : undefined;
+    const uploaders = projectUploaders(db, page.key)
+      .map((u) => computer.get(u.id) as Computer | undefined)
+      .filter((c): c is Computer => c !== undefined);
+    const skipper = found === undefined ? undefined : (computer.get(found.tokenId) as Computer | undefined);
     const writers = skipper === undefined || uploaders.some((u) => u.id === skipper.id) ? uploaders : [...uploaders, skipper];
     const left = skip === undefined ? '' : `${skip.actor} left it at its last sync: ${skip.reason.replace(/\.$/, '')}.`;
-    if (writers.length > 0 && writers.every(isAway)) {
-      const key = writers
-        .map((w) => w.id)
-        .sort((a, b) => a - b)
-        .join(',');
-      const group = waiting.get(key) ?? { computers: writers, pages: [] };
+    if (writers.length > 0 && writers.every((w) => quietOf(w) !== null)) {
+      const shown = writers.filter((w) => quietOf(w) !== 'retired');
+      if (shown.length === 0) {
+        const group = retired.get(keyOf(writers)) ?? { computers: writers, pages: 0 };
+        group.pages++;
+        retired.set(keyOf(writers), group);
+        continue;
+      }
+      const group = waiting.get(keyOf(shown)) ?? { computers: shown, pages: [] };
       const text = skip === undefined ? page.key : `${page.key}: ${left}`;
       const behind = skip === undefined ? ', behind since' : ' Behind since';
       group.pages.push(page.since === null ? { text } : { text: `${text}${behind}`, at: page.since });
-      waiting.set(key, group);
+      waiting.set(keyOf(shown), group);
       continue;
     }
     // With no report, name the computers that upload this project: one of them writes the page on its next sync.
@@ -189,18 +259,17 @@ export function computeHealth(db: Db, cfg: WebConfig, now: string): Health {
           }),
     });
   }
-  const away: Problem[] = [...waiting.values()].map(({ computers, pages }) => {
-    const names = computers.map((c) => c.label);
-    const who = names.length === 1 ? `${names[0]} is away` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} are away`;
-    const count = `${pages.length} project page${pages.length === 1 ? '' : 's'} wait${pages.length === 1 ? 's' : ''}`;
-    const latest = computers.map((c) => c.lastSync as string).sort().at(-1) as string;
-    return {
-      kind: 'computer-away',
-      text: `${who}: ${count} for ${names.length === 1 ? 'its next sync' : 'the next sync of any of them'}. ${names.length === 1 ? 'Last synced' : 'Latest sync'}`,
-      at: latest,
-      details: pages,
-    };
-  });
+  const away: Problem[] = [
+    ...[...waiting.values()].map(({ computers, pages }) => awayLine(computers, pages, quietOf)),
+    ...[...retired.values()].map(({ computers, pages }) => {
+      const names = joinNames(computers.map((c) => c.label));
+      const count = `${pages} project page${pages === 1 ? '' : 's'}`;
+      return {
+        kind: 'computer-retired',
+        text: `${names} ${computers.length === 1 ? 'is' : 'are'} retired: ${count} hidden until ${computers.length === 1 ? 'it syncs' : 'one of them syncs'} again.`,
+      };
+    }),
+  ];
 
   const lastSync = latestSyncRun(db);
   if (lastSync === null) {

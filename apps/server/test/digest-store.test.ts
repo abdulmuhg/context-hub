@@ -266,6 +266,7 @@ describe('review fixes: restart and upgrade', () => {
     db.exec('DROP TABLE IF EXISTS state_retries; DROP TABLE project_states; DROP TABLE digests;');
     db.exec('DROP TABLE oauth_tokens; DROP TABLE oauth_codes; DROP TABLE oauth_grants; DROP TABLE connect_codes; DROP TABLE oauth_clients;');
     db.exec('DROP TABLE web_sessions; DROP TABLE sync_runs; DROP TABLE activity; DROP TABLE model_usage; DROP TABLE server_page_queue; DROP TABLE page_skips; DROP TABLE project_uploaders; DROP TABLE waitlist;');
+    for (const c of ['heartbeat_at', 'mark', 'marked_at']) db.exec(`ALTER TABLE tokens DROP COLUMN ${c}`);
     db.pragma('user_version = 1');
     db.close();
 

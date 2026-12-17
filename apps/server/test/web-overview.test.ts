@@ -185,6 +185,24 @@ describe('the Overview page', () => {
     expect(html).toContain('<h2>Away computers</h2>');
     expect(html).toContain('PC is away: 1 project page waits for its next sync. Last synced');
     expect(html).toContain('<li>local:alpha, behind since');
+    expect(html).toContain('Mark it away or retired on <a href="/sign-ins">Sign-ins</a>');
+  });
+
+  it('shows a retired computer as one line in the Away box without counting it as away', async () => {
+    const id = addSession('a', 'local:alpha');
+    markDigestPending(db, id, ago(HOUR));
+    db.prepare("UPDATE digests SET status = 'ok', text = 'x', saved_seq = 1 WHERE session_id = ?").run(id);
+    db.prepare("INSERT INTO tokens(id, label, scope, hash, created_at, mark, marked_at) VALUES (2, 'PC', 'ingest', 'h2', ?, 'retired', ?)").run(
+      ago(30 * 24 * HOUR),
+      ago(HOUR),
+    );
+    recordUploader(db, 'local:alpha', 2, ago(20 * 24 * HOUR));
+    const html = await overview();
+    expect(html).toContain('No problems found<');
+    expect(html).not.toContain('a computer is away');
+    expect(html).toContain('<h2>Away computers</h2>');
+    expect(html).toContain('PC is retired: 1 project page hidden until it syncs again.');
+    expect(html).not.toContain('local:alpha, behind since');
   });
 
   it('marks a refused summary as a notice and stays healthy', async () => {
