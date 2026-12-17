@@ -117,6 +117,12 @@ the existing limiter blocks that address for 15 minutes.
     the session changes", but they do **not** count as a problem for the
     status: nothing on the page can clear them, and a status that never
     clears teaches the owner to ignore it. (The designer's call.)
+- **Away computers:** a computer that has not reported a sync for more than
+  **1 day** is away. A project page that is behind and can only be written by
+  away computers is not a problem: it is listed once under those computers
+  ("PC is away: 4 project pages wait for its next sync"), with what each
+  computer said when it left a page, and the status stays Healthy. A page
+  that a computer synced within the day still owes stays in the Problems box.
 - **Recent activity:** the latest 10 rows from the activity log (section 4),
   with a link to Activity.
 - **Running version:** the deployed commit (from `IMAGE_TAG`) and when the

@@ -75,12 +75,13 @@ function cards(h: Health, limitUsd: number | null): string {
           ? 'copied off-site'
           : '<span class="bad">not copied off-site</span>';
   const count = h.problems.length;
+  const away = h.away.length === 0 ? '' : ` · ${h.away.length === 1 ? 'a computer is' : `${h.away.length} computers are`} away`;
   return (
     `<section class="cards">` +
     card(
       'Status',
       h.healthy ? 'Healthy' : 'Needs attention',
-      h.healthy ? 'No problems found' : `${count} problem${count === 1 ? '' : 's'} below`,
+      h.healthy ? `No problems found${away}` : `${count} problem${count === 1 ? '' : 's'} below`,
       h.healthy ? 'ok' : 'bad',
     ) +
     card('Projects', String(h.cards.projects)) +
@@ -230,6 +231,9 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string):
     health.problems.length === 0
       ? ''
       : `<section class="card problems"><h2>Problems</h2><ul>${health.problems.map((p) => line(p)).join('')}</ul></section>`;
+  // Away computers are expected, so their waiting pages are listed apart from the problems.
+  const away =
+    health.away.length === 0 ? '' : `<section class="card"><h2>Away computers</h2><ul>${health.away.map((p) => line(p)).join('')}</ul></section>`;
   // Refused summaries are shown apart from the problems, because nothing here can clear them.
   const notices =
     health.notices.length === 0
@@ -249,6 +253,7 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string):
       `<h1>Overview</h1>` +
       cards(health, cfg.dailyBudgetUsd) +
       problems +
+      away +
       notices +
       (cfg.landing ? waitlistCard(db) : '') +
       `<section class="card"><h2>Recent activity</h2>${activityTable(rows)}<p class="card-foot"><a href="/activity">All activity</a></p></section>` +
