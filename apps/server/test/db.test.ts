@@ -6,7 +6,12 @@ import { openDb, SCHEMA_VERSION, type Db } from '../src/db.js';
 import { projectsNeedingPage } from '../src/digest-store.js';
 
 /** Undoes migration 14 (the waitlist), for the same rewinds. */
+function unmigrate16(db: Db): void {
+  for (const c of ['label', 'client_info']) db.exec(`ALTER TABLE oauth_grants DROP COLUMN ${c}`);
+}
+
 function unmigrate15(db: Db): void {
+  unmigrate16(db);
   for (const c of ['heartbeat_at', 'mark', 'marked_at']) db.exec(`ALTER TABLE tokens DROP COLUMN ${c}`);
 }
 
@@ -242,6 +247,22 @@ describe('migration 15', () => {
       { label: 'pc', heartbeat_at: null, mark: null, marked_at: null },
     ]);
     expect(() => db.prepare("UPDATE tokens SET mark = 'gone'").run()).toThrow(/CHECK/);
+    db.close();
+  });
+});
+
+describe('migration 16', () => {
+  it('adds a name and the reported client to each Claude app connection, empty for the ones already connected', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hub-db-')), 'hub.sqlite');
+    const old = openDb(path);
+    unmigrate16(old);
+    old.prepare("INSERT INTO oauth_grants(client_id, client_name, scopes, created_at) VALUES ('c', 'claude.ai', 'hub.read', '2026-12-01T00:00:00Z')").run();
+    old.pragma('user_version = 15');
+    old.close();
+    const db = openDb(path);
+    expect(db.prepare('SELECT client_name, label, client_info FROM oauth_grants').all()).toEqual([
+      { client_name: 'claude.ai', label: null, client_info: null },
+    ]);
     db.close();
   });
 });

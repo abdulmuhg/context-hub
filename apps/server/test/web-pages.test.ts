@@ -552,3 +552,48 @@ describe('PostHog pageviews from the routes', () => {
     expect(calls[2]!.viewer).toBeNull();
   });
 });
+
+describe("Claude's lookups in the feed", () => {
+  it('says a search or project list that named no project covered all projects', async () => {
+    log(ago(MINUTE), { action: 'search', projectKey: null, detail: 'studio1' });
+    log(ago(20 * MINUTE), { direction: 'in', action: 'sync', projectKey: null, actor: 'laptop', detail: '1 uploaded, 0 unchanged' });
+    const html = await page('/activity');
+    expect(html).toContain('<span class="feed-project"><span class="muted">All projects</span></span>');
+    // A sync names no project and covers none in particular, so it keeps its dash.
+    expect(html).toContain('<span class="feed-project"><span class="muted">—</span></span>');
+  });
+
+  it('folds three or more lookups in a row by one app into one line that opens to show them', async () => {
+    log(ago(MINUTE), { action: 'search', projectKey: null, detail: 'studio1' });
+    log(ago(2 * MINUTE), { action: 'get_project', projectKey: 'local:alpha' });
+    log(ago(3 * MINUTE), { action: 'search', projectKey: null, detail: 'guitar' });
+    log(ago(4 * MINUTE), { action: 'search', projectKey: null, detail: 'studio1' });
+    const html = await page('/activity');
+    expect(html.match(/class="feed-burst"/g)).toHaveLength(1);
+    expect(html).toContain('<b>looked up 4 things</b> <span class="muted">studio1, guitar</span>');
+    expect(html).toContain('<span class="muted">Several projects</span>');
+    // The four lines themselves are inside it.
+    const inner = html.slice(html.indexOf('<ol class="feed feed-inner">'));
+    expect(inner.match(/<li class="feed-row out">/g)).toHaveLength(4);
+  });
+
+  it('keeps a save, another app or a long gap out of a burst, and leaves two lookups as they are', async () => {
+    log(ago(MINUTE), { action: 'search', projectKey: null, detail: 'a' });
+    log(ago(2 * MINUTE), { action: 'search', projectKey: null, detail: 'b' });
+    log(ago(3 * MINUTE), { direction: 'in', action: 'note', projectKey: 'local:alpha', detail: 'n' });
+    log(ago(4 * MINUTE), { action: 'search', projectKey: null, detail: 'c', actor: 'Claude Duet' });
+    log(ago(5 * MINUTE), { action: 'search', projectKey: null, detail: 'd' });
+    log(ago(30 * MINUTE), { action: 'search', projectKey: null, detail: 'e' });
+    const html = await page('/activity');
+    expect(html).not.toContain('feed-burst');
+    expect(html.match(/<li class="feed-row /g)).toHaveLength(6);
+  });
+
+  it('names one project when every lookup in a burst read it', async () => {
+    for (let i = 1; i <= 3; i++) log(ago(i * MINUTE), { action: 'get_project', projectKey: JSONROOM });
+    const html = await page('/activity');
+    const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'));
+    expect(summary).toContain('<b>looked up 3 things</b></span>');
+    expect(summary).toContain('>jsonroom</a>');
+  });
+});

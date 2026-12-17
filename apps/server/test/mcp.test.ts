@@ -5,7 +5,7 @@ import { listActivity } from '../src/activity.js';
 import { openDb, type Db } from '../src/db.js';
 import { saveDigest } from '../src/digest-store.js';
 import { createGrant, issueTokens } from '../src/oauth/store.js';
-import { handleMcp, INSTRUCTIONS } from '../src/mcp.js';
+import { clientInfoOf, handleMcp, INSTRUCTIONS } from '../src/mcp.js';
 import { PAGE_BUDGET, upsertSession } from '../src/store.js';
 import { createToken } from '../src/tokens.js';
 import { makeSession, startServer, text } from './helpers.js';
@@ -282,7 +282,7 @@ describe('the exact description of every tool', () => {
     list_projects: `List the user's software projects and their AI coding history (Claude Code, Codex, Antigravity, notes saved from chats, and documents synced from their notes files). Projects in the hub: ${names}.`,
     get_project: `Catch up on one of the user's software projects: its current state, recent coding sessions and its documents. Call this first whenever the user names one of these projects or asks where they left off, before searching past chats: this history is not in the chat app's own chat history. Each recent session shows only the goal from its digest; get_session gives the full digest and the conversation. Projects: ${names}.`,
     search: `Keyword search across all stored conversations. Every word must match; put a phrase in double quotes for an exact match. Covers the coding sessions, notes and documents of: ${names}.`,
-    save_note: `Save a short note into one of the user's existing projects, so it is there in later sessions in any tool. Use only when the user asks to save, remember or record something. Save it to the project the user names; a project can share its name with this hub, so "save to context-hub" means the project called context-hub. If the user names no project, or the name could mean more than one, ask which project before saving. Never include passwords, keys, card numbers or phone numbers. Projects: ${names}.`,
+    save_note: `Save a short note into one of the user's projects, so it is there in later sessions in any tool. Use only when the user asks to save, remember or record something. Save it to the project the user names; a project can share its name with this hub, so "save to context-hub" means the project called context-hub. If the note is about a repository the hub does not hold yet, pass the repository's key (for example github.com/owner/repo) to start its project, rather than filing the note under another project. If the user names no project, or the name could mean more than one, ask which project before saving. Never include passwords, keys, card numbers or phone numbers. Projects: ${names}.`,
   });
 
   let saver: Client;
@@ -447,5 +447,22 @@ describe('the activity log', () => {
     const { isError, data } = await tool('list_projects');
     expect(isError).toBe(false);
     expect(data.projects).toHaveLength(2);
+  });
+});
+
+describe('what an app says it is', () => {
+  it('reads the name and version from an initialize request, alone or first in a batch', () => {
+    const init = { jsonrpc: '2.0', id: 0, method: 'initialize', params: { clientInfo: { name: 'claude-ai', version: '0.1.0' } } };
+    expect(clientInfoOf(init)).toBe('claude-ai 0.1.0');
+    expect(clientInfoOf([init])).toBe('claude-ai 0.1.0');
+    expect(clientInfoOf({ ...init, params: { clientInfo: { name: 'cli' } } })).toBe('cli');
+  });
+
+  it('gives null for any other request or a clientInfo with no name', () => {
+    expect(clientInfoOf({ method: 'tools/call', params: { clientInfo: { name: 'x' } } })).toBeNull();
+    expect(clientInfoOf({ method: 'initialize', params: { clientInfo: { name: '  ' } } })).toBeNull();
+    expect(clientInfoOf({ method: 'initialize' })).toBeNull();
+    expect(clientInfoOf(null)).toBeNull();
+    expect(clientInfoOf('initialize')).toBeNull();
   });
 });

@@ -58,6 +58,7 @@ export function revokeToken(db: Db, id: number, now: string): boolean {
 
 export type Credential =
   | { kind: 'bearer'; scope: Scope; id: number; label: string }
+  /** clientName is the owner's name for the connection when they gave one, else the app's. */
   | { kind: 'oauth'; grantId: number; scopes: HubScope[]; clientName: string };
 
 /** Who the activity log says made a request. */
@@ -79,7 +80,7 @@ export function checkCredential(db: Db, token: string, now: string): Credential 
     if (t) {
       if (t.kind !== 'access') return null;
       if (t.expiresAt <= now || t.grant.revokedAt !== null) return 'dead';
-      return { kind: 'oauth', grantId: t.grantId, scopes: t.grant.scopes, clientName: t.grant.clientName };
+      return { kind: 'oauth', grantId: t.grantId, scopes: t.grant.scopes, clientName: t.grant.label ?? t.grant.clientName };
     }
   }
   const row = db.prepare('SELECT id, label, scope, revoked_at FROM tokens WHERE hash = ?').get(hashToken(token)) as

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { contentHash, filterPersonal, stripSecrets, type Session } from '@context-hub/core';
+import { contentHash, filterPersonal, normalizeRemote, stripSecrets, type Session } from '@context-hub/core';
 import type { Db } from './db.js';
 import { markStateDirty, saveDigest } from './digest-store.js';
 import { publicId, resolveProject, upsertSession } from './store.js';
@@ -10,7 +10,7 @@ export const NOTE_TEXT_MAX = 20000;
 const DEDUPE_MS = 10 * 60 * 1000;
 
 export type SaveNoteResult =
-  | { ok: true; session_id: string; project: string; title: string; duplicate: boolean; redactions: number }
+  | { ok: true; session_id: string; project: string; title: string; duplicate: boolean; redactions: number; created: boolean }
   | { ok: false; error: 'unknown_project'; candidates: string[] }
   | { ok: false; error: 'invalid'; message: string };
 
@@ -41,6 +41,19 @@ export function writeNoteDigest(db: Db, sessionRowId: number, now: string): void
   markStateDirty(db, s.project_id);
 }
 
+/**
+ * The project key for a repository the hub doesn't hold yet, from a remote URL or a key written
+ * host/owner/repo (for example github.com/me/app). A plain name gives null: a note never starts a
+ * project from a name alone, which could be a typo of an existing one.
+ */
+function repositoryKey(input: string): string | null {
+  const s = input.trim();
+  const fromRemote = normalizeRemote(s);
+  if (fromRemote !== null) return fromRemote.split('/').length >= 3 ? fromRemote : null;
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[\w.-]+){2,}\/?$/i.test(s)) return null;
+  return normalizeRemote(`https://${s}`);
+}
+
 export function saveNote(db: Db, input: { project: string; title: string; text: string }, now: string): SaveNoteResult {
   const title = input.title.trim();
   const body = input.text.trim();
@@ -51,8 +64,14 @@ export function saveNote(db: Db, input: { project: string; title: string; text: 
     return { ok: false, error: 'invalid', message: `text must be 1 to ${NOTE_TEXT_MAX.toLocaleString('en-US')} characters` };
   }
 
-  const project = resolveProject(db, input.project);
-  if (!project.ok) return { ok: false, error: 'unknown_project', candidates: project.candidates };
+  let found = resolveProject(db, input.project);
+  const repo = found.ok ? null : repositoryKey(input.project);
+  // A remote URL may name a project the hub holds under its plain key.
+  if (repo !== null) found = resolveProject(db, repo);
+  if (!found.ok && repo === null) return { ok: false, error: 'unknown_project', candidates: found.candidates };
+  const created = !found.ok;
+  // A new project has no row yet, so no earlier note can match it (-1 is never an id).
+  const project = found.ok ? found : { id: -1, key: repo! };
 
   const t = clean(title);
   const b = clean(body);
@@ -67,7 +86,7 @@ export function saveNote(db: Db, input: { project: string; title: string; text: 
     )
     .get(project.id, t.text, cutoff, b.text) as { id: string } | undefined;
   if (prior) {
-    return { ok: true, session_id: publicId('note', prior.id), project: project.key, title: t.text, duplicate: true, redactions };
+    return { ok: true, session_id: publicId('note', prior.id), project: project.key, title: t.text, duplicate: true, redactions, created: false };
   }
 
   const id = 'n_' + randomBytes(16).toString('base64url');
@@ -87,5 +106,5 @@ export function saveNote(db: Db, input: { project: string; title: string; text: 
   const hashed = { ...session, content_hash: contentHash(session) };
   upsertSession(db, hashed, now);
   writeNoteDigest(db, (db.prepare("SELECT id FROM sessions WHERE source = 'note' AND source_session_id = ?").get(id) as { id: number }).id, now);
-  return { ok: true, session_id: publicId('note', id), project: project.key, title: t.text, duplicate: false, redactions };
+  return { ok: true, session_id: publicId('note', id), project: project.key, title: t.text, duplicate: false, redactions, created };
 }
