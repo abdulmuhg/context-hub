@@ -37,6 +37,25 @@ describe('saveNote', () => {
     expect(count()).toBe(before);
   });
 
+  it('starts a project for a repository the hub does not hold yet', () => {
+    const r = saveNote(db, { project: 'github.com/Me/Studio1', title: 'State', text: 'Studio1 is live.' }, NOW);
+    expect(r).toMatchObject({ ok: true, project: 'github.com/me/studio1', created: true, duplicate: false });
+    expect(db.prepare("SELECT name FROM projects WHERE key = 'github.com/me/studio1'").get()).toEqual({ name: 'studio1' });
+  });
+
+  it('files a note given a remote URL under the project the hub holds for it', () => {
+    const r = saveNote(db, { project: 'git@github.com:me/alpha.git', title: 'T', text: 'x' }, NOW);
+    expect(r).toMatchObject({ ok: true, project: 'github.com/me/alpha', created: false });
+  });
+
+  it('never starts a project from a plain name or a path that is not a repository', () => {
+    const before = count();
+    for (const project of ['studio1', 'github.com/me', 'some words here', '/home/me/studio1']) {
+      expect(saveNote(db, { project, title: 'T', text: 'x' }, NOW)).toMatchObject({ ok: false, error: 'unknown_project' });
+    }
+    expect(count()).toBe(before);
+  });
+
   it('refuses an empty or over-long title or text', () => {
     const before = count();
     const bad: [{ title: string; text: string }, string, string][] = [

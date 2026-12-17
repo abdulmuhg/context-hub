@@ -12,8 +12,8 @@ import { deleteProjectState, okDigestsForProject, pageInputs, projectsNeedingPag
 import { deleteProject, deleteSession, getStoredSession, listProjectDigests, status, storeUpload } from './store.js';
 import { resourceUrl, type OAuthConfig } from './oauth/config.js';
 import { handleOAuth } from './oauth/routes.js';
-import { createConnectCode, touchGrant } from './oauth/store.js';
-import type { McpCaller } from './mcp.js';
+import { createConnectCode, noteClientInfo, touchGrant } from './oauth/store.js';
+import { clientInfoOf, type McpCaller } from './mcp.js';
 import { actorFor, checkCredential, type Credential, type Scope } from './tokens.js';
 import { HttpError, parseSession, parseUploadDigest } from './validate.js';
 import { handleWeb, type WebConfig } from './web/routes.js';
@@ -499,7 +499,16 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
       if (!deps.mcp) return send(res, 501, { error: 'The lookup tools are not enabled on this server' });
       // Saving is an OAuth grant's privilege: a bearer token (read) never gets the tool.
       const canSave = credential.kind === 'oauth' && credential.scopes.includes('hub.save');
-      return deps.mcp(req, res, await readJson(req), { canSave, actor: actorFor(credential) });
+      const body = await readJson(req);
+      const info = credential.kind === 'oauth' ? clientInfoOf(body) : null;
+      if (info !== null && credential.kind === 'oauth') {
+        try {
+          noteClientInfo(db, credential.grantId, info);
+        } catch (err) {
+          log(`client info not kept: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      return deps.mcp(req, res, body, { canSave, actor: actorFor(credential) });
     }
 
     // The dashboard comes last, so a browser session is never even looked at on /mcp or /api/*.

@@ -3,7 +3,7 @@ import { gzipSync } from 'node:zlib';
 import { openDb, type Db } from '../src/db.js';
 import { MAX_BODY, send } from '../src/http.js';
 import { AuthLimiter } from '../src/ratelimit.js';
-import { createGrant, issueTokens, listGrants } from '../src/oauth/store.js';
+import { createGrant, issueTokens, listGrants, renameGrant } from '../src/oauth/store.js';
 import { latestSyncRun, listActivity } from '../src/activity.js';
 import { markComputer } from '../src/devices.js';
 import { createToken, listTokens, revokeToken } from '../src/tokens.js';
@@ -424,6 +424,24 @@ describe('the caller passed to the MCP handler', () => {
       { canSave: false, actor: 'Claude' },
       { canSave: false, actor: 'read token: assistant' },
     ]);
+  });
+
+  it("names the owner's name for a connection when it has one, and keeps what the app says it is when it starts", async () => {
+    const token = oauthToken(['hub.read']);
+    const grantId = listGrants(db).at(-1)!.id;
+    renameGrant(db, grantId, 'Claude Duet');
+    const init = { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-ai', version: '0.1.0' } } };
+    const res = await fetch(cUrl + '/mcp', {
+      method: 'POST',
+      body: JSON.stringify(init),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    });
+    expect(res.status).toBe(200);
+    expect(callers).toEqual([{ canSave: false, actor: 'Claude Duet' }]);
+    expect(listGrants(db).at(-1)).toMatchObject({ label: 'Claude Duet', clientInfo: 'claude-ai 0.1.0' });
+    // Any other request leaves it as it was.
+    expect((await post(token)).status).toBe(200);
+    expect(listGrants(db).at(-1)!.clientInfo).toBe('claude-ai 0.1.0');
   });
 });
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDb, type Db } from '../src/db.js';
-import { createGrant, createConnectCode, listGrants } from '../src/oauth/store.js';
+import { createGrant, createConnectCode, listGrants, revokeGrant } from '../src/oauth/store.js';
 import { AuthLimiter } from '../src/ratelimit.js';
 import { createToken, listTokens } from '../src/tokens.js';
 import { createWebSession, listWebSessions } from '../src/web/session.js';
@@ -480,5 +480,36 @@ describe('marking a computer away or retired', () => {
     expect((await mark(id, 'away', { csrf: 'wrong' })).status).toBe(403);
     expect((await post('/sign-ins/mark', { id: String(id), mark: 'away' }, { cookie: null })).status).toBe(403);
     expect(markOf(id)).toBeNull();
+  });
+});
+
+describe('naming a Claude app', () => {
+  it('saves the name, shows it with the app’s own name beneath, and clears it again', async () => {
+    const id = createGrant(db, { clientId: 'c-1', clientName: 'claude.ai', scopes: ['hub.read'] }, ago(HOUR));
+    const before = await page('/sign-ins');
+    expect(before).toContain('action="/sign-ins/rename"');
+    expect(before).toContain('placeholder="Name it, e.g. Claude Duet"');
+
+    const res = await post('/sign-ins/rename', { csrf: csrfOf(), id: String(id), label: '  Claude Duet  ' }, { headers: { Origin: HUB } });
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/sign-ins');
+    expect(listGrants(db)[0]!.label).toBe('Claude Duet');
+    const after = await page('/sign-ins');
+    expect(after).toContain('Claude Duet<span class="sub">claude.ai</span>');
+
+    await post('/sign-ins/rename', { csrf: csrfOf(), id: String(id), label: '' }, { headers: { Origin: HUB } });
+    expect(listGrants(db)[0]!.label).toBeNull();
+  });
+
+  it('cuts a long name and refuses a connection that is gone, a bad id or a missing anti-forgery value', async () => {
+    const id = createGrant(db, { clientId: 'c-1', clientName: 'claude.ai', scopes: ['hub.read'] }, ago(HOUR));
+    await post('/sign-ins/rename', { csrf: csrfOf(), id: String(id), label: 'x'.repeat(80) }, { headers: { Origin: HUB } });
+    expect(listGrants(db)[0]!.label).toBe('x'.repeat(40));
+
+    expect((await post('/sign-ins/rename', { csrf: csrfOf(), id: 'abc', label: 'y' }, { headers: { Origin: HUB } })).status).toBe(404);
+    expect((await post('/sign-ins/rename', { id: String(id), label: 'y' }, { headers: { Origin: HUB } })).status).toBe(403);
+    revokeGrant(db, id, ago(0));
+    expect((await post('/sign-ins/rename', { csrf: csrfOf(), id: String(id), label: 'y' }, { headers: { Origin: HUB } })).status).toBe(404);
+    expect(listGrants(db)[0]!.label).toBe('x'.repeat(40));
   });
 });

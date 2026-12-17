@@ -2,7 +2,7 @@ import { activityProjects, countActivity, dailyActivity, listActivity, type Acti
 import { installLines } from '../client-dist.js';
 import type { Db } from '../db.js';
 import type { HubScope } from '../oauth/config.js';
-import { listGrants, type CodePurpose } from '../oauth/store.js';
+import { GRANT_LABEL_MAX, listGrants, type CodePurpose, type GrantRow } from '../oauth/store.js';
 import { getProject, listProjects, projectName, projectSessionsByDay, resolveProject, staleProjectKeys } from '../store.js';
 import { listTokens } from '../tokens.js';
 import { dailySpend, formatUsd } from '../usage.js';
@@ -158,6 +158,15 @@ const projectLink = (key: string | null): string =>
     ? '<span class="muted">—</span>'
     : `<a href="/projects/${escapeHtml(encodeURIComponent(key))}" title="${escapeHtml(key)}">${escapeHtml(projectName(key))}</a>`;
 
+/** Reads that look across every project when no project was named. */
+const ACROSS_ALL: ReadonlySet<Action> = new Set<Action>(['search', 'list_projects']);
+
+const ALL_PROJECTS = '<span class="muted">All projects</span>';
+
+/** The project cell of a row: a search or project list that named no project covered all of them. */
+const rowProject = (r: ActivityRow): string =>
+  r.projectKey === null && ACROSS_ALL.has(r.action) ? ALL_PROJECTS : projectLink(r.projectKey);
+
 /**
  * One feed line, shared by the Feed and the Activity page so both read alike: the time, an arrow
  * for the direction (green into the hub, blue out of it), what happened, the project and who did it.
@@ -182,7 +191,7 @@ function feedRow(item: ActivityItem): string {
     `<span class="feed-dir" title="${DIRECTION[r.direction]}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ARROW[r.direction]}"/></svg>` +
     `<span class="sr">${DIRECTION[r.direction]}</span></span>` +
     `<span class="feed-what"><b>${escapeHtml(label)}</b>${text}</span>` +
-    `<span class="feed-project">${projectLink(r.projectKey)}</span>` +
+    `<span class="feed-project">${rowProject(r)}</span>` +
     `<span class="feed-by">${by}</span></li>`
   );
 }
@@ -190,18 +199,83 @@ function feedRow(item: ActivityItem): string {
 /** A day heading in UTC; app.js rewrites the headings to the browser's own days (Today, Yesterday). */
 const dayHeading = (day: string): string => `<li class="feed-day" data-day="${escapeHtml(day)}">${escapeHtml(day)}</li>`;
 
+/** Lookups by one app at least this many in a row become one line that opens to show them. */
+const BURST_MIN = 3;
+/** Lookups less than this apart belong to the same burst. */
+const BURST_MS = 5 * 60_000;
+
+/** A feed line: one item, or a burst of lookups by the same app folded into one line. */
+type FeedLine = { item: ActivityItem } | { burst: ActivityItem[] };
+
+/**
+ * Folds runs of reads (searches, pages and sessions read) by the same actor, each less than
+ * BURST_MS from the one before, into one line. A save, a different actor or a longer gap ends a
+ * run, and a run shorter than BURST_MIN stays as separate lines.
+ */
+function bursts(items: ActivityItem[]): FeedLine[] {
+  const out: FeedLine[] = [];
+  let run: ActivityItem[] = [];
+  const flush = (): void => {
+    if (run.length >= BURST_MIN) out.push({ burst: run });
+    else for (const item of run) out.push({ item });
+    run = [];
+  };
+  for (const item of items) {
+    const prev = run[run.length - 1];
+    const joins =
+      prev !== undefined &&
+      item.row.direction === 'out' &&
+      item.row.actor === prev.row.actor &&
+      Date.parse(prev.oldestAt) - Date.parse(item.row.at) <= BURST_MS;
+    if (!joins) flush();
+    if (item.row.direction === 'out') run.push(item);
+    else out.push({ item });
+  }
+  flush();
+  return out;
+}
+
+/** What a burst covered: one project, every project, or several. */
+function burstProject(rows: ActivityRow[]): string {
+  const keys = new Set(rows.map((r) => r.projectKey).filter((k): k is string => k !== null));
+  const anyAll = rows.some((r) => r.projectKey === null);
+  if (keys.size === 0) return anyAll ? ALL_PROJECTS : projectLink(null);
+  if (keys.size === 1 && !anyAll) return projectLink([...keys][0]!);
+  return '<span class="muted">Several projects</span>';
+}
+
+/** A burst of lookups: one line with the count and what was searched, opening to the lines themselves. */
+function burstLine(items: ActivityItem[]): string {
+  const rows = items.map((i) => i.row);
+  const newest = rows[0]!;
+  const searched = [...new Set(rows.filter((r) => r.action === 'search' && r.detail !== null).map((r) => r.detail!))];
+  const shown = searched.slice(0, 3).join(', ') + (searched.length > 3 ? ` and ${searched.length - 3} more` : '');
+  const what = `looked up ${rows.length} things`;
+  return (
+    `<li class="feed-burst"><details><summary class="feed-row out">` +
+    `<span class="feed-time">${timeTag(newest.at, 'clock')}</span>` +
+    `<span class="feed-dir" title="${DIRECTION.out}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ARROW.out}"/></svg>` +
+    `<span class="sr">${DIRECTION.out}</span></span>` +
+    `<span class="feed-what"><b>${what}</b>${shown === '' ? '' : ` <span class="muted">${escapeHtml(shown)}</span>`}</span>` +
+    `<span class="feed-project">${burstProject(rows)}</span>` +
+    `<span class="feed-by">${escapeHtml(newest.actor)}</span></summary>` +
+    `<ol class="feed feed-inner">${items.map(feedRow).join('')}</ol></details></li>`
+  );
+}
+
 function feedList(rows: ActivityRow[]): string {
   if (rows.length === 0) return `<p class="muted empty">Nothing yet.</p>`;
   let day = '';
   let out = '';
-  for (const item of collapse(rows)) {
-    const d = new Date(item.row.at);
+  for (const line of bursts(collapse(rows))) {
+    const first = 'item' in line ? line.item : line.burst[0]!;
+    const d = new Date(first.row.at);
     const thisDay = Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
     if (thisDay !== day) {
       out += dayHeading(thisDay);
       day = thisDay;
     }
-    out += feedRow(item);
+    out += 'item' in line ? feedRow(line.item) : burstLine(line.burst);
   }
   return `<ol class="feed" data-feed>${out}</ol>`;
 }
@@ -734,6 +808,26 @@ function markForm(id: number, mark: 'away' | 'retired' | null, csrf: string): st
 }
 
 /**
+ * A Claude app's cell on the Access page: the owner's name for it (which the activity log shows), the app's
+ * own name and what it last said it was beneath, and a small form to rename it. A revoked one keeps its name.
+ */
+function grantName(g: GrantRow, csrf: string): string {
+  const shown = escapeHtml(g.label ?? g.clientName);
+  const said = [g.label === null ? null : g.clientName, g.clientInfo === null ? null : `says ${g.clientInfo}`].filter((x) => x !== null);
+  const sub = said.length === 0 ? '' : `<span class="sub">${escapeHtml(said.join(' · '))}</span>`;
+  if (g.revokedAt !== null) return shown + sub;
+  return (
+    shown +
+    sub +
+    `<form method="post" action="/sign-ins/rename" class="rename">` +
+    `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">` +
+    `<input type="hidden" name="id" value="${g.id}">` +
+    `<input type="text" name="label" maxlength="${GRANT_LABEL_MAX}" value="${escapeHtml(g.label ?? '')}" placeholder="Name it, e.g. Claude Duet" aria-label="Name for this connection">` +
+    `<button type="submit" class="quiet">Save name</button></form>`
+  );
+}
+
+/**
  * The Access page (spec 3.5, once called Sign-ins): Claude apps, tokens and browsers, each with a Disconnect button.
  * `currentSessionId` is the browser making the request, taken from its cookie, so "this browser"
  * is decided here and never by anything the browser sends.
@@ -744,7 +838,7 @@ export function signInsPage(db: Db, csrf: string, currentSessionId: number): str
       kind: 'grant',
       id: g.id,
       cells: [
-        escapeHtml(g.clientName),
+        grantName(g, csrf),
         g.scopes.map((s) => escapeHtml(PERMISSION[s] ?? s)).join(', '),
         timeTag(g.createdAt),
         maybeTime(g.lastUsedAt),
@@ -779,6 +873,7 @@ export function signInsPage(db: Db, csrf: string, currentSessionId: number): str
     csrf,
     body:
       `<div class="page-head"><h1>Access</h1><p class="intro">Every way into the hub. Disconnecting asks once more first. ` +
+      `Name a Claude app to have the activity log show that name for what it does. ` +
       `To mark a computer away or retired, use <a href="/computers">Computers</a>.</p></div>` +
       `<form method="post" action="/sign-ins/code" class="actions">` +
       `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">` +
@@ -933,7 +1028,7 @@ export function findDisconnectTarget(db: Db, kind: string, rawId: string, curren
   if (kind === 'grant') {
     const grant = listGrants(db).find((g) => g.id === id && g.revokedAt === null);
     if (grant === undefined) return null;
-    return { kind, id, isCurrent: false, consequence: `${escapeHtml(grant.clientName)} will need to sign in again.` };
+    return { kind, id, isCurrent: false, consequence: `${escapeHtml(grant.label ?? grant.clientName)} will need to sign in again.` };
   }
   if (kind === 'token') {
     const token = listTokens(db).find((t) => t.id === id && t.revoked_at === null);
@@ -993,6 +1088,15 @@ export function markNotFoundPage(csrf: string): string {
     active: 'computers',
     csrf,
     body: `<h1>No such computer</h1><p>Nothing was marked. <a href="/computers">All computers</a></p>`,
+  });
+}
+
+export function renameNotFoundPage(csrf: string): string {
+  return pageShell({
+    title: 'Not found',
+    active: 'access',
+    csrf,
+    body: `<h1>No such connection</h1><p>Nothing was renamed. <a href="/sign-ins">Access</a></p>`,
   });
 }
 
