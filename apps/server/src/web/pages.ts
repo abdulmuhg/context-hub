@@ -80,13 +80,13 @@ function pills(h: Health): string {
   const projects = h.cards.projects;
   return (
     `<ul class="pills" aria-label="Status">` +
-    (h.healthy ? pill('Healthy', 'ok') : pill(`${count} problem${count === 1 ? '' : 's'}`, 'bad', '#problems')) +
+    (h.healthy ? pill('Healthy', 'ok') : pill(`${count} problem${count === 1 ? '' : 's'}`, 'bad', '#notifications')) +
     pill(sync === null ? 'No sync yet' : `Sync ${timeTag(sync.finishedAt, 'ago')}`, syncBad ? 'bad' : '') +
     pill(backup === null ? 'No backup yet' : `Backup ${timeTag(backup.finished_at, 'ago')}${offsite}`, backupBad ? 'bad' : '') +
     (awayCount === 0 ? '' : pill(`${awayCount} computer${awayCount === 1 ? '' : 's'} away`, 'warn', '/computers')) +
     (h.notices.length === 0
       ? ''
-      : pill(`${h.notices.length} summar${h.notices.length === 1 ? 'y' : 'ies'} refused`, 'warn', '#notices')) +
+      : pill(`${h.notices.length} summar${h.notices.length === 1 ? 'y' : 'ies'} refused`, 'warn', '#notifications')) +
     pill(`Spend today ${formatUsd(h.cards.spend.today.micro_usd)}`) +
     pill(`${sessions} session${sessions === 1 ? '' : 's'} &middot; ${projects} project${projects === 1 ? '' : 's'}`) +
     `</ul>`
@@ -393,22 +393,31 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
   const projects = activityProjects(db);
   const query = q.project !== null && !projects.includes(q.project) ? { ...q, project: null } : q;
   const rows = listActivity(db, { ...filterOf(query), limit: FEED_ROWS, offset: 0 });
-  const problems =
-    health.problems.length === 0
+  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  const group = (heading: string, items: string[], list = 'issues'): string =>
+    items.length === 0 ? '' : `<h3>${heading}</h3><ul class="${list}">${items.join('')}</ul>`;
+  const away = health.away.filter((p) => p.kind === 'computer-away').length;
+  const counts = [
+    health.problems.length === 0 ? '' : plural(health.problems.length, 'problem', 'problems'),
+    away === 0 ? '' : `${away} away`,
+    health.away.length === away ? '' : `${health.away.length - away} retired`,
+    health.notices.length === 0 ? '' : plural(health.notices.length, 'notice', 'notices'),
+  ].filter((c) => c !== '');
+  // Problems, away computers and refused summaries wait in one box that stays closed until the owner opens it:
+  // the pills already say whether anything is wrong, and most of it fixes itself at the next sync.
+  const notifications =
+    counts.length === 0
       ? ''
-      : `<section class="card panel problems" id="problems"><h2>Problems</h2><ul class="issues">${health.problems.map((p) => issue(p, fixLink(p))).join('')}</ul></section>`;
-  // Away computers are expected, so their waiting pages are listed apart from the problems.
-  const away =
-    health.away.length === 0
-      ? ''
-      : `<section class="card panel"><h2>Away computers</h2><ul class="issues">${health.away.map((p) => issue(p, '', false)).join('')}</ul></section>`;
-  // Refused summaries are shown apart from the problems, because nothing here can clear them.
-  const notices =
-    health.notices.length === 0
-      ? ''
-      : `<section class="card panel" id="notices"><h2>Notices</h2><ul>${health.notices
-          .map((p) => line(p, ` <span class="muted">won't be retried until the session changes</span>`))
-          .join('')}</ul></section>`;
+      : `<details class="card panel notifications${health.problems.length === 0 ? '' : ' has-problems'}" id="notifications">` +
+        `<summary><h2>Notifications</h2><span class="muted">${counts.join(' &middot; ')}</span></summary>` +
+        group('Problems', health.problems.map((p) => issue(p, fixLink(p)))) +
+        group('Away computers', health.away.map((p) => issue(p, '', false))) +
+        group(
+          'Notices',
+          health.notices.map((p) => line(p, ` <span class="muted">won't be retried until the session changes</span>`)),
+          'notices',
+        ) +
+        `</details>`;
   const version =
     cfg.imageTag === null
       ? `<p class="footnote">Server started ${timeTag(cfg.startedAt, 'inline')}</p>`
@@ -427,9 +436,7 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
       feedList(rows) +
       `<p class="feed-foot"><a href="${escapeHtml(older)}">See all activity</a></p></section>` +
       `<aside class="rail" aria-label="Health">` +
-      problems +
-      away +
-      notices +
+      notifications +
       computersPanel(db, now) +
       spendPanel(db, health, now, cfg.dailyBudgetUsd) +
       (cfg.landing ? waitlistPanel(db) : '') +

@@ -103,6 +103,7 @@ describe('the Feed page', () => {
     expect(html).toContain('<li class="pill ok"><span class="dot" aria-hidden="true"></span>Healthy</li>');
     expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
+    expect(html).not.toContain('id="notifications"');
     // One project, one session, the run the collector reported and the backup.
     expect(html).toContain('1 session &middot; 1 project');
     expect(html).toMatch(/Sync <time datetime="[^"]+" data-time="ago">/);
@@ -149,14 +150,16 @@ describe('the Feed page', () => {
     expect(html).toContain(`datetime="${ago(HOUR)}"`);
   });
 
-  it('shows the Problems box with one line per problem when something is wrong', async () => {
+  it('lists problems in a Notifications box that stays closed, with the pill pointing at it', async () => {
     const id = addSession('a', 'local:alpha');
     markDigestPending(db, id, ago(HOUR));
     failDigest(db, id, 'the model timed out', clock.toISOString());
     const html = await overview();
-    expect(html).toContain('<a href="#problems"><span class="dot" aria-hidden="true"></span>1 problem</a>');
+    expect(html).toContain('<a href="#notifications"><span class="dot" aria-hidden="true"></span>1 problem</a>');
     expect(html).not.toContain('>Healthy<');
-    expect(html).toContain('<section class="card panel problems" id="problems"><h2>Problems</h2>');
+    expect(html).toContain(
+      '<details class="card panel notifications has-problems" id="notifications"><summary><h2>Notifications</h2><span class="muted">1 problem</span></summary><h3>Problems</h3>',
+    );
     expect(html).toContain('the model timed out');
     expect(html).toContain('claude-code:a');
   });
@@ -209,7 +212,9 @@ describe('the Feed page', () => {
     expect(html).toContain('<li class="pill warn"><a href="/computers"><span class="dot" aria-hidden="true"></span>1 computer away</a></li>');
     expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
-    expect(html).toContain('<h2>Away computers</h2>');
+    expect(html).toContain(
+      '<details class="card panel notifications" id="notifications"><summary><h2>Notifications</h2><span class="muted">1 away</span></summary><h3>Away computers</h3>',
+    );
     expect(html).toContain('PC is away: 1 project page waits for its next sync. Last synced');
     expect(html).toContain('<summary><span class="issue-title">PC is away, 1 page waits</span></summary>');
     expect(html).toContain('<li>alpha, behind since');
@@ -229,7 +234,7 @@ describe('the Feed page', () => {
     const html = await overview();
     expect(html).toContain('>Healthy</li>');
     expect(html).not.toContain('computer away');
-    expect(html).toContain('<h2>Away computers</h2>');
+    expect(html).toContain('<summary><h2>Notifications</h2><span class="muted">1 retired</span></summary><h3>Away computers</h3>');
     expect(html).toContain('PC is retired: 1 project page hidden until it syncs again.');
     expect(html).not.toContain('alpha, behind since');
   });
@@ -243,6 +248,7 @@ describe('the Feed page', () => {
     expect(html).not.toContain('class="pill bad"');
     expect(html).not.toContain('Problems');
     expect(html).toContain('1 summary refused');
+    expect(html).toContain('<summary><h2>Notifications</h2><span class="muted">1 notice</span></summary><h3>Notices</h3>');
     expect(html).toContain("won't be retried until the session changes");
     expect(html).toContain('the transcript holds secrets');
   });
