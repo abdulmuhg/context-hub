@@ -65,37 +65,37 @@ export function sendDocument(res: ServerResponse, status: number, html: string):
   res.end(res.req.method === 'HEAD' ? undefined : html);
 }
 
-/** Wraps page content in the bare document shell (no sidebar) and writes it. */
+/** Wraps page content in the bare document shell (no tabs) and writes it. */
 export function sendPage(res: ServerResponse, status: number, title: string, inner: string): void {
   sendDocument(res, status, `<!doctype html><html lang="en"><head>${head(title)}</head><body>${inner}</body></html>`);
 }
 
-export type NavKey = 'overview' | 'activity' | 'projects' | 'sign-ins';
+export type NavKey = 'feed' | 'projects' | 'computers' | 'access';
 
 const NAV: ReadonlyArray<{ key: NavKey; href: string; label: string }> = [
-  { key: 'overview', href: '/', label: 'Overview' },
-  { key: 'activity', href: '/activity', label: 'Activity' },
+  { key: 'feed', href: '/', label: 'Feed' },
   { key: 'projects', href: '/projects', label: 'Projects' },
-  { key: 'sign-ins', href: '/sign-ins', label: 'Sign-ins' },
+  { key: 'computers', href: '/computers', label: 'Computers' },
+  { key: 'access', href: '/sign-ins', label: 'Access' },
 ];
 
 /**
- * The signed-in page: sidebar with the four pages and Sign out, a header with the theme switch and
- * the phone menu button, then `body`. `body` is trusted HTML the caller has already escaped.
+ * The signed-in page: a top bar with the name, the page tabs, the theme switch and Sign out, then
+ * `body`. On a phone the tabs move to their own row and scroll sideways. `body` is trusted HTML the
+ * caller has already escaped.
  */
 export function pageShell(o: { title: string; active: NavKey; csrf: string; body: string }): string {
   const links = NAV.map(
     (n) => `<a href="${n.href}"${n.key === o.active ? ' aria-current="page"' : ''}>${n.label}</a>`,
   ).join('');
   return (
-    `<!doctype html><html lang="en"><head>${head(`${o.title} - context-hub`)}</head><body><div class="layout">` +
-    `<aside class="sidebar" id="sidebar"><div class="brand">context-hub</div><nav class="nav" aria-label="Pages">${links}</nav>
-` +
-    `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${escapeHtml(o.csrf)}"><button type="submit">Sign out</button></form></aside>` +
-    `<div class="main"><header class="topbar"><button type="button" class="menu-button" data-menu-toggle aria-controls="sidebar" aria-expanded="false">Menu</button>` +
-    `<span class="topbar-title">${escapeHtml(o.title)}</span>` +
-    `<div class="topbar-actions">${THEME_BUTTON}</div></header>` +
-    `<main class="content">${o.body}</main></div></div></body></html>`
+    `<!doctype html><html lang="en"><head>${head(`${o.title} - context-hub`)}</head><body>` +
+    `<header class="appbar"><div class="appbar-inner"><a class="brand" href="/">context-hub</a>` +
+    `<nav class="tabs" aria-label="Pages">${links}</nav>` +
+    `<div class="appbar-actions">${THEME_BUTTON}` +
+    `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${escapeHtml(o.csrf)}"><button type="submit" class="quiet">Sign out</button></form></div>` +
+    `</div></header>` +
+    `<main class="content">${o.body}</main></body></html>`
   );
 }
 
@@ -131,7 +131,7 @@ export function signInPage(res: ServerResponse, v: SignInView): void {
 ${note}
 <form method="post" action="/login" autocomplete="off">
 <label for="code">Sign-in code</label>
-<p>Get a code from a connected computer with <code>hub connect</code>, or from the dashboard's Sign-ins page.</p>
+<p>Get a code from a connected computer with <code>hub connect</code>, or from the dashboard's Access page.</p>
 <input type="text" id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false">
 <button type="submit">Sign in</button>
 </form>

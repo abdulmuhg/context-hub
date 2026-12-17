@@ -12,6 +12,7 @@ import { forbiddenPage, redirectTo, securityHeaders, sendDocument, signInPage } 
 import {
   activityPage,
   codePage,
+  computersPage,
   codeRefusedPage,
   disconnectConfirmPage,
   disconnectNotFoundPage,
@@ -23,6 +24,7 @@ import {
   projectPage,
   projectsPage,
   signInsPage,
+  waitlistPage,
 } from './pages.js';
 import { checkWebSession, clearedCookie, createWebSession, parseCookies, revokeWebSession, sameCsrf, sessionCookie } from './session.js';
 
@@ -64,9 +66,11 @@ export interface WebSession {
 }
 
 /** Pages that need a session. `/projects/<key>` keeps its percent-encoded key, so it is matched by prefix. */
-const PAGES = new Set(['/', '/activity', '/projects', '/sign-ins']);
+const PAGES = new Set(['/', '/activity', '/projects', '/computers', '/sign-ins']);
 const PROJECT_PREFIX = '/projects/';
 const isPage = (path: string): boolean => PAGES.has(path) || path.startsWith(PROJECT_PREFIX);
+/** The pages a signed-in GET may ask for. The waitlist page exists only while the landing page is on. */
+const isDashboardPage = (path: string, landing: boolean): boolean => isPage(path) || (landing && path === '/waitlist');
 
 /**
  * The project key in `/projects/<encodeURIComponent(key)>`. The path is still percent-encoded here,
@@ -200,7 +204,7 @@ function mark(res: ServerResponse, form: URLSearchParams, session: WebSession, c
   // Digits only and a safe size, so nothing odd reaches the bind parameter.
   const ok = /^\d{1,15}$/.test(raw) && choice !== undefined && markComputer(ctx.db, Number(raw), choice, ctx.now());
   if (!ok) return sendDocument(res, 404, markNotFoundPage(session.csrf));
-  redirectTo(res, '/sign-ins');
+  redirectTo(res, '/computers');
 }
 
 /** Issues a one-time code of the asked purpose and shows it once; any other purpose is a 400 and stores nothing. */
@@ -269,7 +273,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
   // Counts each HTML page once it is sent. The session's random CSRF value is filled in below for
   // signed-in pages; only its hash leaves the server.
   let viewer: string | null = null;
-  if (method === 'GET' && ctx.cfg.pageview && (path === '/login' || isPage(path))) {
+  if (method === 'GET' && ctx.cfg.pageview && (path === '/login' || isDashboardPage(path, ctx.cfg.landing))) {
     const capture = ctx.cfg.pageview;
     res.once('finish', () => capture(req, res.statusCode, String(res.getHeader('Content-Type') ?? ''), viewer));
   }
@@ -290,7 +294,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     serveAsset(req, res, path);
     return true;
   }
-  if (!isPage(path)) return false;
+  if (!isDashboardPage(path, ctx.cfg.landing)) return false;
 
   const session = currentSession(req, ctx);
   if (session === null && path === '/' && ctx.cfg.landing) {
@@ -303,7 +307,9 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
   }
   viewer = session.csrf;
   if (path === '/') {
-    sendDocument(res, 200, overviewPage(ctx.db, ctx.cfg, ctx.now(), session.csrf));
+    // The Feed takes the same filters as the Activity page; it ignores the page number.
+    const params = new URL(req.url ?? '/', 'http://local').searchParams;
+    sendDocument(res, 200, overviewPage(ctx.db, ctx.cfg, ctx.now(), session.csrf, { ...parseActivityQuery(params), page: 1 }));
     return true;
   }
   if (path === '/activity') {
@@ -313,7 +319,15 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     return true;
   }
   if (path === '/projects') {
-    sendDocument(res, 200, projectsPage(ctx.db, session.csrf));
+    sendDocument(res, 200, projectsPage(ctx.db, session.csrf, ctx.now()));
+    return true;
+  }
+  if (path === '/computers') {
+    sendDocument(res, 200, computersPage(ctx.db, session.csrf, ctx.now()));
+    return true;
+  }
+  if (path === '/waitlist') {
+    sendDocument(res, 200, waitlistPage(ctx.db, session.csrf));
     return true;
   }
   if (path === '/sign-ins') {
