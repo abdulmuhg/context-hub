@@ -179,6 +179,7 @@ describe('problem rules', () => {
       expect(kinds(h)).toEqual(['pages-behind']);
       expect(h.problems[0]).toEqual({
         kind: 'pages-behind',
+        title: 'alpha page is out of date',
         ref: 'local:alpha',
         text: 'The project page for local:alpha is waiting for the next sync of a computer that tracks it. Behind since',
         at: ago(DAY),
@@ -225,9 +226,10 @@ describe('problem rules', () => {
         expect(h.away).toEqual([
           {
             kind: 'computer-away',
+            title: 'collector-pc is away, 1 page waits',
             text: 'collector-pc is away: 1 project page waits for its next sync. Last synced',
             at: ago(2 * DAY),
-            details: [{ text: 'local:alpha, behind since', at: ago(DAY) }],
+            details: [{ text: 'alpha, behind since', at: ago(DAY) }],
           },
         ]);
       });
@@ -247,9 +249,9 @@ describe('problem rules', () => {
           'macbook is away: 1 project page waits for its next sync. Last synced',
         ]);
         expect(h.away[0]!.details!.map((d) => d.text)).toEqual([
-          'local:alpha, behind since',
-          'local:beta, behind since',
-          'local:gamma, behind since',
+          'alpha, behind since',
+          'beta, behind since',
+          'gamma, behind since',
         ]);
       });
 
@@ -260,7 +262,7 @@ describe('problem rules', () => {
         const h = computeHealth(db, cfg(), NOW);
         expect(h.problems).toEqual([]);
         expect(h.away[0]!.details).toEqual([
-          { text: 'local:alpha: collector-pc left it at its last sync: Antigravity usage limit reached. Behind since', at: ago(3 * DAY) },
+          { text: 'alpha: collector-pc left it at its last sync: Antigravity usage limit reached. Behind since', at: ago(3 * DAY) },
         ]);
       });
 
@@ -272,9 +274,10 @@ describe('problem rules', () => {
         expect(computeHealth(db, cfg(), NOW).away).toEqual([
           {
             kind: 'computer-away',
+            title: 'collector-pc and macbook are away, 1 page waits',
             text: 'collector-pc and macbook are away: 1 project page waits for the next sync of any of them. Latest sync',
             at: ago(2 * DAY),
-            details: [{ text: 'local:alpha, behind since', at: ago(DAY) }],
+            details: [{ text: 'alpha, behind since', at: ago(DAY) }],
           },
         ]);
       });
@@ -307,9 +310,10 @@ describe('problem rules', () => {
           expect(h.away).toEqual([
             {
               kind: 'computer-away',
+              title: 'collector-pc is off, 1 page waits',
               text: 'collector-pc is switched off: 1 project page waits for its next sync. Last seen',
               at: ago(4 * HOUR),
-              details: [{ text: 'local:alpha, behind since', at: ago(DAY) }],
+              details: [{ text: 'alpha, behind since', at: ago(DAY) }],
             },
           ]);
         });
@@ -401,7 +405,7 @@ describe('problem rules', () => {
           skip('Antigravity usage limit reached', ago(4 * DAY));
           const h = computeHealth(db, cfg(), NOW);
           expect(h.problems).toEqual([]);
-          expect(h.away[0]!.details).toEqual([{ text: 'local:alpha, behind since', at: ago(6 * DAY) }]);
+          expect(h.away[0]!.details).toEqual([{ text: 'alpha, behind since', at: ago(6 * DAY) }]);
         });
       });
     });

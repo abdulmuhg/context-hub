@@ -302,6 +302,28 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .panel-foot { margin: 10px 0 0; color: var(--muted); }
 .panel-foot a { color: var(--ink); }
 .big { font-size: 20px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.issues { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.issues > li > ul { padding-left: 1.2em; }
+details.issue summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; list-style: none; }
+details.issue summary::-webkit-details-marker { display: none; }
+details.issue summary::before { content: "\\25b8"; color: var(--muted); font-size: 11px; flex: none; }
+details.issue[open] summary::before { content: "\\25be"; }
+.issue-title { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.issue summary .muted { margin-left: auto; white-space: nowrap; font-size: 12.5px; }
+.issue-body { margin: 6px 0 4px 19px; color: var(--muted); font-size: 13px; }
+.issue-body p { margin: 0 0 4px; }
+.issue-body ul { padding-left: 1.1em; margin: 0; }
+.chart { margin: 4px 0 8px; }
+.chart-totals { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13px; }
+.chart-totals .key { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.chart-totals .key.in { background: var(--success); }
+.chart-totals .key.out { background: var(--read); margin-left: 8px; }
+.chart-totals .muted { margin-left: 4px; }
+.stack { display: block; width: 100%; height: 72px; }
+.stack rect.in { fill: var(--success); }
+.stack rect.out { fill: var(--read); }
+.stack rect.zero { fill: var(--bar); }
+.chart-axis { display: flex; justify-content: space-between; margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .problems { border-color: var(--danger); }
 .problems h2 { color: var(--danger); }
 .fix { font-weight: 500; white-space: nowrap; }
