@@ -70,30 +70,59 @@ jobs:
       # Plain ssh (preinstalled on the runner), as in vps-stack's deploy-app.yml:
       # appleboy/ssh-action downloads its binary from GitHub releases on every
       # run, and release downloads returning 504 blocked deploys on 2026-11-08.
+      #
+      # The server side is vps-stack's scripts/deploy.sh, reached through
+      # scripts/ci-ssh-gate.sh. Once the deploy key carries the gate as a forced
+      # command (vps-stack README, "Locking the CI deploy key"), "deploy <app>
+      # <tag>" is all it can run, so this repo's public logs and secrets can no
+      # longer give anyone a shell on the server. Before that, the shell runs
+      # the gate with the same words, so this step works either way.
+      #
+      # Host key: pinned when the repo has an SSH_KNOWN_HOSTS secret (the
+      # server's line from `ssh-keyscan -t ed25519 <host>`, checked against the
+      # server's own fingerprint); otherwise accept-new, as before.
       - name: Deploy over SSH
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
-            "$SSH_USER@$SSH_HOST" bash -s -- "$TAG" <<'REMOTE'
+          hostcheck=accept-new
+          if [ -n "${SSH_KNOWN_HOSTS}" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            hostcheck=yes
+          fi
+          remote() {
+            ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking="$hostcheck" \
+              -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+              "$SSH_USER@$SSH_HOST" "$@"
+          }
+          set +e
+          remote /opt/stack/scripts/ci-ssh-gate.sh deploy context-hub "$TAG"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 127 ]; then
+            exit "$rc"
+          fi
+          # 127: the server's /opt/stack has no ci-ssh-gate.sh yet, so deploy
+          # the old way. This only works with the old unrestricted key: once the
+          # key is locked to the gate, sshd runs the gate whatever is sent here,
+          # and the gate refuses this. Remove this fallback after the server is
+          # pulled and the key swapped, together with vps-stack's own.
+          echo "::warning::/opt/stack has no scripts/ci-ssh-gate.sh yet; deploying the old way. Run git pull in /opt/stack."
+          remote bash -s -- "$TAG" <<'REMOTE'
           set -euo pipefail
           tag="$1"
           cd /opt/stack/context-hub
-          # Rewrite the pinned tag, then pull. Rollback is the same edit
-          # with an older SHA.
           sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=${tag}|" .env
           grep '^IMAGE_TAG=' .env
           docker compose pull
           docker compose up -d
           docker image prune -f
-          # Fails the job unless the container is healthy, runs this tag and
-          # answers through Caddy (vps-stack's scripts/verify.sh).
           /opt/stack/scripts/verify.sh context-hub
           REMOTE
