@@ -19,9 +19,9 @@
     "dev": "tsx src/main.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
+    "@anthropic-ai/sdk": "^1.22.0",
     "@context-hub/core": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "better-sqlite3": "^13.2.0",
     "posthog-node": "^5.73.1",
     "zod": "^4.6.7"
