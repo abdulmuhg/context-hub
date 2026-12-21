@@ -266,3 +266,36 @@ describe('the waitlist form', () => {
     expect(countWaitlist(wDb)).toBe(WAITLIST_MAX);
   });
 });
+
+describe('the privacy page', () => {
+  it('explains the waitlist, cookies and outside requests, and is linked from the landing page', async () => {
+    const res = await fetch(`${url}/privacy`, { redirect: 'manual' });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('<h1>Privacy</h1>');
+    expect(html).toContain('email address and the time you joined');
+    expect(html).toContain('Visitors get no cookies');
+    expect(html).toContain('does not send page views');
+    expect(html).toContain('Ask the owner of this hub');
+    expect(html).not.toMatch(/<script(?![^>]*\ssrc=)/);
+    const landing = await (await fetch(`${url}/`, { redirect: 'manual' })).text();
+    expect(landing).toContain('href="/privacy"');
+  });
+
+  it('gives the configured contact address and says when page views go to PostHog', async () => {
+    const s = await startServer({
+      db: openDb(':memory:'),
+      now: () => NOW,
+      web: { ...config(true), privacyContact: 'owner@example.com', pageview: () => {} },
+    });
+    closers.push(s.close);
+    const html = await (await fetch(`${s.url}/privacy`)).text();
+    expect(html).toContain('href="mailto:owner@example.com"');
+    expect(html).toContain('PostHog');
+  });
+
+  it('does not exist while the landing page is off', async () => {
+    const res = await fetch(`${offUrl}/privacy`, { redirect: 'manual' });
+    expect(res.status).toBe(404);
+  });
+});
