@@ -140,7 +140,7 @@ describe('GET /login', () => {
     const res = await get('/login');
     const csp = res.headers.get('content-security-policy');
     expect(csp).toBe(
-      "default-src 'none'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; " +
+      "default-src 'none'; style-src 'self'; " +
         "script-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
