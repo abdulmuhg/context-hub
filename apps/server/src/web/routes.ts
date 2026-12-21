@@ -7,7 +7,7 @@ import { markComputer } from '../devices.js';
 import { revokeToken } from '../tokens.js';
 import { addToWaitlist, normalizeEmail } from '../waitlist.js';
 import { isAsset, serveAsset } from './assets.js';
-import { landingPage, robotsTxt, waitlistThanksPage } from './landing.js';
+import { landingPage, privacyPage, robotsTxt, waitlistThanksPage } from './landing.js';
 import { forbiddenPage, redirectTo, securityHeaders, sendDocument, signInPage } from './html.js';
 import {
   activityPage,
@@ -44,6 +44,8 @@ export interface WebConfig {
   dailyBudgetUsd: number | null;
   /** Show the public landing page at / to signed-out visitors (LANDING=on). Off by default. */
   landing: boolean;
+  /** The address the privacy page gives for removal requests (PRIVACY_CONTACT). Left out, the page says to ask the hub's owner. */
+  privacyContact?: string;
   /** Server-side PostHog pageviews; main.ts leaves it out when POSTHOG_KEY is unset. */
   pageview?: PageviewCapture;
 }
@@ -295,6 +297,12 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     const text = robotsTxt(ctx.cfg.landing);
     res.writeHead(200, { ...securityHeaders(), 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(text) });
     res.end(method === 'HEAD' ? undefined : text);
+    return true;
+  }
+
+  // The privacy page exists while the landing page does: that is when strangers can reach the hub.
+  if (path === '/privacy' && ctx.cfg.landing) {
+    sendDocument(res, 200, privacyPage({ contact: ctx.cfg.privacyContact ?? null, analytics: ctx.cfg.pageview !== undefined }));
     return true;
   }
 

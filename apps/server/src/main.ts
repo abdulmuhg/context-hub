@@ -11,6 +11,7 @@ import { handleMcp } from './mcp.js';
 import { parsePublicUrl } from './oauth/config.js';
 import { parseDailyBudgetUsd, recordUsage } from './usage.js';
 import { DEFAULT_MAX_INPUT_TOKENS, startWorker } from './worker.js';
+import { normalizeEmail } from './waitlist.js';
 import { parseLanding, secureCookiesFor, type WebConfig } from './web/routes.js';
 
 logger.setLevel(parseLogLevel(process.env.LOG_LEVEL));
@@ -30,6 +31,9 @@ const backupStatus = process.env.BACKUP_STATUS_PATH?.trim();
 const dailyBudgetUsd = parseDailyBudgetUsd(process.env.DIGEST_DAILY_BUDGET_USD);
 const pageview = createPageviewCapture({ key: process.env.POSTHOG_KEY, host: process.env.POSTHOG_HOST });
 const posthogOn = Boolean(process.env.POSTHOG_KEY?.trim());
+const rawContact = process.env.PRIVACY_CONTACT?.trim() || null;
+const privacyContact = rawContact === null ? null : normalizeEmail(rawContact);
+if (rawContact !== null && privacyContact === null) throw new Error('PRIVACY_CONTACT must be an email address');
 const web: WebConfig = {
   imageTag: process.env.IMAGE_TAG?.trim() || null,
   startedAt: new Date().toISOString(),
@@ -39,6 +43,7 @@ const web: WebConfig = {
   publicOrigin: publicUrl ?? null,
   dailyBudgetUsd,
   landing: parseLanding(process.env.LANDING),
+  ...(privacyContact ? { privacyContact } : {}),
   ...(posthogOn ? { pageview } : {}),
 };
 
