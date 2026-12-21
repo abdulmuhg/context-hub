@@ -245,6 +245,7 @@ describe('hub-admin setup', () => {
     expect(text).toContain('curl -fsSL https://hub.example.com/install | sh -s -- --code ');
     expect(text).toContain('irm https://hub.example.com/install.ps1 | iex');
     expect(text).toContain('https://hub.example.com/login');
+    expect(text).toContain('Address: https://hub.example.com/mcp');
     expect(text).toMatch(/10 minutes/);
   });
 
