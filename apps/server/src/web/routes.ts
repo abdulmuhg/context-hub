@@ -344,7 +344,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     return true;
   }
   if (path === '/sign-ins') {
-    sendDocument(res, 200, signInsPage(ctx.db, session.csrf, session.id));
+    sendDocument(res, 200, signInsPage(ctx.db, session.csrf, session.id, ctx.cfg.publicOrigin));
     return true;
   }
   if (path.startsWith(PROJECT_PREFIX)) {

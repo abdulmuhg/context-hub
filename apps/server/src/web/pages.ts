@@ -832,7 +832,28 @@ function grantName(g: GrantRow, csrf: string): string {
  * `currentSessionId` is the browser making the request, taken from its cookie, so "this browser"
  * is decided here and never by anything the browser sends.
  */
-export function signInsPage(db: Db, csrf: string, currentSessionId: number): string {
+/**
+ * How to add this hub to claude.ai as a connector, with the address to paste and a Copy button.
+ * `hubUrl` is the hub's own origin, or null when none is configured, in which case the address
+ * is described rather than shown. It opens by itself while no Claude app is connected, and stays
+ * folded once one is, so it never crowds the list below it.
+ */
+export function connectClaudeCard(hubUrl: string | null, open: boolean): string {
+  const address =
+    hubUrl === null
+      ? `<p>The address is this hub's own address followed by <code>/mcp</code>.</p>`
+      : `<div class="copyrow"><pre class="copyline">${escapeHtml(`${hubUrl.replace(/\/+$/, '')}/mcp`)}</pre>` +
+        `<button type="button" class="copybtn" data-copy="${escapeHtml(`${hubUrl.replace(/\/+$/, '')}/mcp`)}">Copy</button></div>`;
+  return (
+    `<details class="card connect-claude"${open ? ' open' : ''}><summary><h2>Connect a Claude app</h2></summary>` +
+    `<p>Add the hub once in claude.ai and every Claude app on that account can read your briefings, Claude Code included.</p>` +
+    `<ol><li>In claude.ai, open Customize, then Connectors, then Add custom connector.</li>` +
+    `<li>Paste this address:</li></ol>${address}` +
+    `<ol start="3"><li>When it asks for a sign-in code, choose New sign-in code above and enter it.</li></ol></details>`
+  );
+}
+
+export function signInsPage(db: Db, csrf: string, currentSessionId: number, hubUrl: string | null = null): string {
   const grants = listGrants(db).map(
     (g): SignInEntry => ({
       kind: 'grant',
@@ -879,6 +900,7 @@ export function signInsPage(db: Db, csrf: string, currentSessionId: number): str
       `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">` +
       `<button type="submit" name="purpose" value="device">Add a computer</button>` +
       `<button type="submit" name="purpose" value="signin">New sign-in code</button></form>` +
+      connectClaudeCard(hubUrl, !grants.some((g) => g.revokedAt === null)) +
       signInGroup('Claude apps', ['Client', 'Permissions', 'Signed in', 'Last used'], grants, csrf) +
       signInGroup('Tokens', ['Label', 'Kind', 'Created', 'Last used'], tokens, csrf) +
       signInGroup('Browsers', ['Signed in', 'Last used', 'Which'], browsers, csrf),
