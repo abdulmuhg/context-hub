@@ -144,7 +144,7 @@ export interface SignInView {
 /** The only page a signed-out browser is shown. It says nothing about what is stored. */
 export function signInPage(res: ServerResponse, v: SignInView): void {
   const note = v.blocked
-    ? `<p role="alert">Too many wrong codes. Try again in 15 minutes, with a new code from one of the places below.</p>`
+    ? `<p role="alert">Too many wrong codes. Try again in 15 minutes. Get a new code from one of the places below.</p>`
     : v.wrongCode
       ? `<p role="alert">That code is wrong or has expired.</p>`
       : '';
@@ -156,7 +156,7 @@ export function signInPage(res: ServerResponse, v: SignInView): void {
 ${note}
 <form method="post" action="/login" autocomplete="off">
 <label for="code">Sign-in code</label>
-<p>Enter the one-time code. It lasts 10 minutes.</p>
+<p>Enter a one-time code. Each code works once and expires after ten minutes.</p>
 <input type="text" id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false">
 <button type="submit" class="primary">Sign in</button>
 </form>
