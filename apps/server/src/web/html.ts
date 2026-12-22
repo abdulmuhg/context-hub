@@ -144,7 +144,7 @@ export interface SignInView {
 /** The only page a signed-out browser is shown. It says nothing about what is stored. */
 export function signInPage(res: ServerResponse, v: SignInView): void {
   const note = v.blocked
-    ? `<p role="alert">Too many wrong codes. Try again in 15 minutes.</p>`
+    ? `<p role="alert">Too many wrong codes. Try again in 15 minutes. Get a new code from one of the places below.</p>`
     : v.wrongCode
       ? `<p role="alert">That code is wrong or has expired.</p>`
       : '';
@@ -156,10 +156,18 @@ export function signInPage(res: ServerResponse, v: SignInView): void {
 ${note}
 <form method="post" action="/login" autocomplete="off">
 <label for="code">Sign-in code</label>
-<p>Get a code from a connected computer with <code>hub connect</code>, or from the dashboard's Access page.</p>
+<p>Enter a one-time code. Each code works once and expires after ten minutes.</p>
 <input type="text" id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false">
-<button type="submit">Sign in</button>
+<button type="submit" class="primary">Sign in</button>
 </form>
+<details class="signin-help"><summary>Where do I get a code?</summary>
+<ul>
+<li>On a computer already connected to this hub: <code>hub connect</code></li>
+<li>In a browser already signed in: Access, then New sign-in code</li>
+<li>On the server, if neither works: <code>docker compose exec context-hub hub-admin connect-code</code></li>
+</ul>
+<p>Setting up a new hub? <code>hub-admin setup</code> prints your first code.</p>
+</details>
 ${v.landing ? '<p><a href="/">What is context-hub?</a></p>' : ''}</main>`,
   );
 }

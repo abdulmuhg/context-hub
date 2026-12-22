@@ -7,6 +7,11 @@ interface Rule {
 
 const ENV_NAME = '[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD|CREDENTIAL|AUTH)[A-Z0-9_]*';
 
+// The same idea for lowercase config (YAML, TOML, .ini, Python): `api_key = ...`, `client_secret: ...`,
+// `password: ...`. Narrower than ENV_NAME on purpose: the name must be a whole snake_case word ending in
+// a secret word, or be exactly one, so `monkey: 3` and `apiKey: string` in code are left alone.
+const LOWER_NAME = '(?:[a-z0-9]+_)*(?:api_?key|secret(?:_key)?|token|password|passwd|credentials?)';
+
 // Order matters: specific formats first, the broad env-line rule last.
 // Rules with a distinctive prefix have no leading word boundary, so a token glued to
 // preceding word characters (e.g. at a truncation seam) is still caught.
@@ -31,12 +36,21 @@ const RULES: Rule[] = [
   { type: 'aws', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
   { type: 'google', re: /AIza[0-9A-Za-z_-]{35}/g },
   { type: 'slack', re: /xox[a-z]-[A-Za-z0-9-]{10,}/g },
-  { type: 'stripe', re: /[sr]k_live_[A-Za-z0-9]{16,}/g },
+  { type: 'stripe', re: /(?:[sr]k_(?:live|test)_|whsec_)[A-Za-z0-9]{16,}/g },
+  // Supabase: the new secret API keys and personal access tokens. Service-role keys are JWTs, caught below.
+  { type: 'supabase', re: /(?:sb_secret_[A-Za-z0-9_-]{20,}|\bsbp_[a-f0-9]{40}\b)/g },
   { type: 'npm', re: /\bnpm_[A-Za-z0-9]{36}/g },
   { type: 'jwt', re: /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
   {
     type: 'auth_header',
     re: /(Authorization["']?\s*:\s*["']?(?:Bearer|Basic)\s+)([^\s"',}[]+)/gi,
+    replace: (g, marker) => g[0] + marker,
+  },
+  // A bearer token on its own, as in `-H "Bearer ..."` or a pasted header value. At least 20 token
+  // characters, so prose such as "a Bearer token is needed" is left alone.
+  {
+    type: 'bearer',
+    re: /\b(Bearer\s+)([A-Za-z0-9._~+/-]{20,}=*)/g,
     replace: (g, marker) => g[0] + marker,
   },
   {
@@ -51,6 +65,12 @@ const RULES: Rule[] = [
   {
     type: 'env',
     re: new RegExp(`^(\\s*(?:export\\s+)?${ENV_NAME}\\s*[=:]\\s*)(?!["']?\\[REDACTED:)("[^"\\n]*"|'[^'\\n]*'|\\S+)`, 'gm'),
+    replace: (g, marker) => g[0] + marker,
+  },
+  {
+    type: 'env',
+    // Values of 8 or more characters only, so a type name such as `token: string` is kept.
+    re: new RegExp(`^(\\s*(?:export\\s+)?${LOWER_NAME}\\s*[=:]\\s*)(?!["']?\\[REDACTED:)("[^"\\n]{8,}"|'[^'\\n]{8,}'|[^\\s"']\\S{7,})`, 'gm'),
     replace: (g, marker) => g[0] + marker,
   },
 ];
