@@ -81,7 +81,7 @@ docker compose exec context-hub hub-admin connect-code
   enter it in `hub login` (see [Which path are you on?](using.md#which-path-are-you-on)).
 - `connect-code` signs in your first browser (the dashboard) or claude.ai.
 
-From then on you rarely need the server: the dashboard's **Sign-ins** page
+From then on you rarely need the server: the dashboard's **Access** page
 makes both kinds of code (**Add a computer**, **New sign-in code**), and
 lists and disconnects everything.
 
