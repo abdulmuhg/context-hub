@@ -172,6 +172,19 @@ ${v.landing ? '<p><a href="/">What is context-hub?</a></p>' : ''}</main>`,
   );
 }
 
+/**
+ * The 404 a browser gets for an address the hub does not have, instead of the API's JSON. It names
+ * nothing that is stored and links only to the hub's own front pages.
+ */
+export function notFoundPage(res: ServerResponse): void {
+  sendPage(
+    res,
+    404,
+    'Page not found - context-hub',
+    `<main class="signin"><h1>Page not found</h1><p>There is no page at this address.</p><p><a href="/">Go to the hub's home page</a></p></main>`,
+  );
+}
+
 /** Answers an action that failed its anti-forgery checks, or a POST with no session. */
 export function forbiddenPage(res: ServerResponse): void {
   sendPage(res, 403, 'context-hub', `<main><h1>That request was refused</h1><p>Open the dashboard again and retry.</p></main>`);
