@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { newProjects, run, type Io } from '../src/cli.js';
+import { newProjects, run, runSummaries, type Io } from '../src/cli.js';
 import { ANTIGRAVITY_SKILLS, SLASH_COMMANDS } from '../src/commands.js';
 import { HUB_VERSION } from '../src/version.js';
 import { LOCK_FILE, RERUN_FILE } from '../src/lock.js';
@@ -1218,5 +1218,32 @@ describe('hub --version', () => {
     expect(await run(['--version'], io)).toBe(0);
     expect(out).toEqual([HUB_VERSION]);
     expect(HUB_VERSION).toBe('dev');
+  });
+});
+
+describe('--provider and --model for one run', () => {
+  it('changes the provider and the model for the run, leaving the rest', () => {
+    const saved = { provider: 'claude-code' as const, model: 'claude-haiku-5-5', effort: 'low' as const };
+    expect(runSummaries(saved, 'antigravity', 'Gemini Neon (Low)')).toEqual({
+      provider: 'antigravity',
+      model: 'claude-haiku-5-5',
+      effort: 'low',
+      antigravity_model: 'Gemini Neon (Low)',
+    });
+    expect(runSummaries(saved, undefined, 'claude-sonnet-5-6')).toEqual({ ...saved, model: 'claude-sonnet-5-6' });
+    expect(runSummaries({ provider: 'auto' }, undefined, 'claude-sonnet-5-6')).toEqual({ provider: 'auto', model: 'claude-sonnet-5-6' });
+    expect(runSummaries(undefined, 'auto', undefined)).toEqual({ provider: 'auto' });
+  });
+
+  it('refuses a provider it does not know and an empty model', () => {
+    expect(() => runSummaries(undefined, 'gemini', undefined)).toThrow(/auto, claude-code, antigravity/);
+    expect(() => runSummaries(undefined, undefined, ' ')).toThrow(/--model needs a model name/);
+  });
+
+  it('is in the help text', async () => {
+    const err: string[] = [];
+    const io = { out: () => {}, err: (s: string) => err.push(s) } as unknown as Io;
+    await run([], io);
+    expect(err.join('\n')).toMatch(/\[--provider P\] \[--model M\]/);
   });
 });
