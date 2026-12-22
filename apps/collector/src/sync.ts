@@ -6,9 +6,9 @@ import { ALL_ADAPTERS, type Adapter, type RawSession, type SessionFile } from '.
 import { AntigravityLlm, FallbackLlm, findAntigravity } from './antigravity-llm.js';
 import { ClaudeCodeLlm, findClaude } from './claude-llm.js';
 import {
-  DEFAULT_ANTIGRAVITY_SUMMARY_MODEL,
+  antigravityModelOf,
+  claudeModelOf,
   DEFAULT_SUMMARY_EFFORT,
-  DEFAULT_SUMMARY_MODEL,
   SUMMARY_CAP,
   loadConfig,
   loadPersonal,
@@ -224,27 +224,21 @@ interface Work {
   personal: Record<string, number>;
 }
 
-const ANTIGRAVITY_MODEL = /^(?:gemini-|gpt-)/i;
-
 /**
  * Builds the local summary writer from this computer's settings. Claude Code is the default; Antigravity
  * is used only when chosen with `hub summaries provider antigravity` (only it) or `auto` (as a fallback).
  */
 export function buildLlm(cfg: Config, home?: string): Llm | null {
   const effort = cfg.summaries?.effort ?? DEFAULT_SUMMARY_EFFORT;
-  const configuredModel = cfg.summaries?.model;
   const provider = cfg.summaries?.provider ?? 'claude-code';
-  const isAgyModel = configuredModel !== undefined && ANTIGRAVITY_MODEL.test(configuredModel);
 
   const makeAgy = (): Llm | null => {
     const cmd = findAntigravity(home);
-    const model = configuredModel && (provider === 'antigravity' || isAgyModel) ? configuredModel : DEFAULT_ANTIGRAVITY_SUMMARY_MODEL;
-    return cmd === null ? null : new AntigravityLlm({ model, effort, cmd, home });
+    return cmd === null ? null : new AntigravityLlm({ model: antigravityModelOf(cfg), effort, cmd, home });
   };
   const makeClaude = (): Llm | null => {
     const cmd = findClaude();
-    const model = configuredModel && !isAgyModel ? configuredModel : DEFAULT_SUMMARY_MODEL;
-    return cmd === null ? null : new ClaudeCodeLlm({ model, effort, cmd });
+    return cmd === null ? null : new ClaudeCodeLlm({ model: claudeModelOf(cfg), effort, cmd });
   };
 
   if (provider === 'antigravity') return makeAgy();

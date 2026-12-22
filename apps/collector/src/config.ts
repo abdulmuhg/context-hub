@@ -35,7 +35,13 @@ export interface Config {
   /** Folders of Markdown notes uploaded with their project. */
   docs: DocFolder[];
   /** How this computer writes summaries. Not part of the settings fingerprint: changing it re-uploads nothing. */
-  summaries?: { provider?: SummaryProvider; model?: string; effort?: Effort };
+  summaries?: {
+    provider?: SummaryProvider;
+    model?: string;
+    effort?: Effort;
+    /** The model Antigravity uses, kept apart from `model` so `auto` can fall back to it without handing Claude a Gemini name. */
+    antigravity_model?: string;
+  };
   /** The hub's name for this computer, from the token it issued. */
   label?: string;
   /** The version of hub that last ran `hub setup`, so the next run can say "updated from X". */
@@ -45,6 +51,27 @@ export interface Config {
 export const DEFAULT_SUMMARY_MODEL = 'claude-haiku-5-5';
 export const DEFAULT_ANTIGRAVITY_SUMMARY_MODEL = 'gemini-3.8-flash-low';
 export const DEFAULT_SUMMARY_EFFORT: Effort = 'low';
+
+const ANTIGRAVITY_MODEL = /^(?:gemini-|gpt-)/i;
+
+/** True for a `model` setting that only Antigravity can run (an older way to choose its model). */
+export function isAntigravityModel(model: string | undefined): boolean {
+  return model !== undefined && ANTIGRAVITY_MODEL.test(model);
+}
+
+/** The model Antigravity runs with on this computer: its own setting, else an Antigravity-only `model`, else the default. */
+export function antigravityModelOf(cfg: Pick<Config, 'summaries'>): string {
+  const s = cfg.summaries;
+  if (s?.antigravity_model) return s.antigravity_model;
+  if (s?.model && (s.provider === 'antigravity' || isAntigravityModel(s.model))) return s.model;
+  return DEFAULT_ANTIGRAVITY_SUMMARY_MODEL;
+}
+
+/** The model Claude Code runs with: `model`, unless it names an Antigravity-only model. */
+export function claudeModelOf(cfg: Pick<Config, 'summaries'>): string {
+  const model = cfg.summaries?.model;
+  return model && !isAntigravityModel(model) ? model : DEFAULT_SUMMARY_MODEL;
+}
 /** The most summaries one sync writes, unless it is run with --all. */
 export const SUMMARY_CAP = 20;
 

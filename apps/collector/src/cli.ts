@@ -17,6 +17,7 @@ import { antigravityInstalled, antigravityMcpRow, runClaudeCommand, summariesRow
 import { ANTIGRAVITY_SKILLS, SLASH_COMMANDS } from './commands.js';
 import { isTrigger, TRIGGERS, type Effort, type Level, type Llm, type Trigger } from '@context-hub/core';
 import {
+  antigravityModelOf,
   DEFAULT_SUMMARY_EFFORT,
   DEFAULT_SUMMARY_MODEL,
   loadConfig,
@@ -37,7 +38,7 @@ import { runResummarize } from './resummarize.js';
 import { NO_CHECKOUT } from './git-check.js';
 import type { CommandRunner } from './git-facts.js';
 import { applyOverrides, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
-import { listProjects, runSync, type ProjectRow, type SyncProgress, type SyncReport } from './sync.js';
+import { buildLlm, listProjects, runSync, type ProjectRow, type SyncProgress, type SyncReport } from './sync.js';
 import { deleteRemote, exchangeDeviceCode, getStatus, requestConnectCode, sendHeartbeat, type Remote } from './upload.js';
 import { heartbeatOff, heartbeatOn, heartbeatScheduled, type ScheduleEnv, type ScheduleRunner } from './schedule.js';
 
@@ -109,7 +110,9 @@ Advanced:
   assign <session> <project>           set the project of one session
   sync [--project P] [--session S] [--dry-run] [--all] [--trigger T]   (--project narrows tracked projects; --all lifts the cap on summaries;
                                        --trigger names what started it on the dashboard: terminal, slash, auto or other)
+  sync | resummarize ... [--provider P] [--model M]   use this summary tool and model for this run only, settings unchanged
   summaries [model <id> | effort <level>]   show or change how this computer writes summaries
+  summaries antigravity-model <name>   the model Antigravity uses (with provider antigravity, or auto's fallback)
   summaries provider <claude-code|auto|antigravity>  which local CLI writes summaries (default claude-code)
   resummarize [<project>] [--all] [--model-not ID]   rewrite older summaries with this computer's model
   forget <project> | forget --session <source>:<id>
@@ -127,6 +130,30 @@ const LEVELS: Level[] = ['off', 'warn', 'partial', 'full'];
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const PROVIDERS: SummaryProvider[] = ['auto', 'claude-code', 'antigravity'];
 const SESSION_KEY = /^(claude-code|codex|antigravity):.+$/;
+
+/**
+ * This computer's summary settings with `--provider` and `--model` applied for one run. `--model` names the
+ * Antigravity model when the run uses Antigravity only, and the Claude Code model otherwise.
+ */
+export function runSummaries(summaries: Config['summaries'], provider: string | undefined, model: string | undefined): NonNullable<Config['summaries']> {
+  if (provider !== undefined && !PROVIDERS.includes(provider as SummaryProvider)) {
+    throw new Fail(`Provider must be one of: ${PROVIDERS.join(', ')}.`);
+  }
+  if (model !== undefined && model.trim() === '') throw new Fail('--model needs a model name.');
+  const out = { ...summaries, ...(provider !== undefined ? { provider: provider as SummaryProvider } : {}) };
+  if (model !== undefined) {
+    if (out.provider === 'antigravity') out.antigravity_model = model;
+    else out.model = model;
+  }
+  return out;
+}
+
+/** The summary writer for one run when `--provider` or `--model` is given; undefined when neither is. */
+function runLlm(io: Io, provider: string | undefined, model: string | undefined): { llm: Llm | null } | undefined {
+  if (provider === undefined && model === undefined) return undefined;
+  const cfg = loadConfig(io.hubDir);
+  return { llm: buildLlm({ ...cfg, summaries: runSummaries(cfg.summaries, provider, model) }, io.home) };
+}
 
 function need(value: string | undefined, what: string): string {
   if (!value) throw new Fail(`Missing ${what}.\n\n${USAGE}`);
@@ -561,6 +588,8 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
           'auto-child': { type: 'boolean' },
           hook: { type: 'string' },
           trigger: { type: 'string' },
+          provider: { type: 'string' },
+          model: { type: 'string' },
         },
       });
       if (values.auto) {
@@ -573,6 +602,7 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         await runAutoChild({ ...scanOpts(io), fetchImpl: io.fetchImpl, ...(io.llm !== undefined ? { llm: io.llm } : {}) });
         return 0;
       }
+      const chosen = io.llm === undefined ? runLlm(io, values.provider, values.model) : undefined;
       const trigger = triggerOf(io, values.trigger);
       const dryRun = values['dry-run'] === true;
       const plain = !dryRun && !values.project && !values.session;
@@ -611,7 +641,7 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         report = await runSync({
           ...scanOpts(io),
           fetchImpl: io.fetchImpl,
-          ...(io.llm !== undefined ? { llm: io.llm } : {}),
+          ...(io.llm !== undefined ? { llm: io.llm } : chosen ?? {}),
           dryRun,
           all: values.all === true,
           project: values.project,
@@ -675,9 +705,10 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
     case 'resummarize': {
       const { values, positionals } = parseArgs({
         args: rest,
-        options: { all: { type: 'boolean' }, 'model-not': { type: 'string' } },
+        options: { all: { type: 'boolean' }, 'model-not': { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' } },
         allowPositionals: true,
       });
+      const chosen = io.llm === undefined ? runLlm(io, values.provider, values.model) : undefined;
       const report = await runResummarize({
         hubDir: io.hubDir,
         home: io.home,
@@ -685,7 +716,7 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         all: values.all === true,
         modelNot: values['model-not'],
         fetchImpl: io.fetchImpl,
-        ...(io.llm !== undefined ? { llm: io.llm } : {}),
+        ...(io.llm !== undefined ? { llm: io.llm } : chosen ?? {}),
       });
       io.out(`Rewrote ${report.rewritten.length} ${report.rewritten.length === 1 ? 'summary' : 'summaries'}.`);
       if (report.waiting.count > 0) io.out(`${plural(report.waiting.count, 'session')} waiting${report.waiting.reason ? `: ${report.waiting.reason}` : ''}`);
@@ -700,6 +731,15 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         io.out(`provider: ${current.provider ?? 'claude-code'}`);
         io.out(`model: ${current.model ?? DEFAULT_SUMMARY_MODEL}`);
         io.out(`effort: ${current.effort ?? DEFAULT_SUMMARY_EFFORT}`);
+        io.out(`antigravity model: ${antigravityModelOf({ summaries: current })}`);
+        return 0;
+      }
+      if (what === 'antigravity-model') {
+        const model = need(value, 'Antigravity model name');
+        update(io, (cfg) => {
+          cfg.summaries = { ...cfg.summaries, antigravity_model: model };
+        });
+        io.out(`Antigravity summaries on this computer now use ${model}.`);
         return 0;
       }
       if (what === 'provider') {

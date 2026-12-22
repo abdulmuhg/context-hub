@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanAntigravityEnv, findAntigravity } from './antigravity-llm.js';
 import { claudeOnlyAsCmd, cleanEnv, findClaude } from './claude-llm.js';
-import { DEFAULT_ANTIGRAVITY_SUMMARY_MODEL, DEFAULT_SUMMARY_EFFORT, DEFAULT_SUMMARY_MODEL, type Config } from './config.js';
+import { antigravityModelOf, claudeModelOf, DEFAULT_SUMMARY_EFFORT, type Config } from './config.js';
 import type { Io } from './cli.js';
 
 export type Mark = '✓' | '!' | '✗' | '–';
@@ -45,8 +45,6 @@ export function antigravityInstalled(io: Io): boolean {
   return findAntigravity(io.home) !== null;
 }
 
-const ANTIGRAVITY_MODEL = /^(?:gemini-|gpt-)/i;
-
 /** Doctor row for Antigravity MCP (`~/.gemini/config/mcp_config.json` or `agy mcp list`). */
 export function antigravityMcpRow(io: Io, cfg: Config): Row {
   const mcpPath = join(io.home, '.gemini', 'config', 'mcp_config.json');
@@ -78,10 +76,8 @@ export function antigravityMcpRow(io: Io, cfg: Config): Row {
 export function summariesRow(io: Io, cfg: Config, hubWritesSummaries: boolean): Row {
   const effort = cfg.summaries?.effort ?? DEFAULT_SUMMARY_EFFORT;
   const provider = cfg.summaries?.provider ?? 'claude-code';
-  const configuredModel = cfg.summaries?.model;
-  const isAgyModel = configuredModel !== undefined && ANTIGRAVITY_MODEL.test(configuredModel);
   const wantsAgy = provider === 'antigravity';
-  const agyModel = configuredModel && (wantsAgy || isAgyModel) ? configuredModel : DEFAULT_ANTIGRAVITY_SUMMARY_MODEL;
+  const agyModel = antigravityModelOf(cfg);
   const agyReady = io.runAntigravity
     ? io.runAntigravity(['--version']).found
     : io.runClaude
@@ -103,7 +99,7 @@ export function summariesRow(io: Io, cfg: Config, hubWritesSummaries: boolean): 
       loggedIn = null;
     }
   }
-  const model = configuredModel && !isAgyModel ? configuredModel : DEFAULT_SUMMARY_MODEL;
+  const model = claudeModelOf(cfg);
   if (loggedIn === true) return ['✓', `Claude Code signed in, model ${model}, effort ${effort}`];
 
   if (provider === 'auto' && agyReady) {

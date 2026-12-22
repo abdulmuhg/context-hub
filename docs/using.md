@@ -188,6 +188,12 @@ and `agy` cannot yet be started with its tools turned off:
   of a run when Claude Code is signed out or hits its usage limit.
 - `hub summaries provider antigravity` uses only Antigravity.
 - `hub summaries provider claude-code` goes back to the default.
+- `hub summaries antigravity-model <name>` sets the model Antigravity uses,
+  apart from the Claude Code model, so `auto` can fall back to it. Use a name
+  that `agy` lists; when it does not know the name, the run stops and says so.
+- `--provider <claude-code|auto|antigravity>` and `--model <name>` on
+  `hub sync` or `hub resummarize` choose for that run only, leaving the
+  settings as they are: `hub sync --provider antigravity --model "Gemini Neon (Low)"`.
 
 - The default model is `claude-haiku-5-5` at low effort. `hub summaries` shows
   the settings; `hub summaries model <id>` and `hub summaries effort <level>`
