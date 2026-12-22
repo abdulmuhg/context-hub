@@ -5,6 +5,8 @@ import { DigestSchema, jsonSchemaOf, LlmRefusal } from '@context-hub/core';
 import {
   AntigravityLimitError,
   AntigravityLlm,
+  AntigravityModelError,
+  availableModels,
   AntigravitySignInError,
   AntigravityTimeoutError,
   cleanAntigravityEnv,
@@ -122,6 +124,25 @@ describe('AntigravityLlm', () => {
     const llm = new AntigravityLlm({ model: 'x', effort: 'low', cmd: 'agy', run });
     await expect(llm.digest(REQ)).rejects.toThrow(/agy reported an error/);
     expect(calls).toHaveLength(2);
+  });
+
+  it('stops on a model agy does not know, with the models it lists', async () => {
+    const error = [
+      'invalid model selection (--model "gemini-3.8-flash-low" --effort ""): model gemini-3.8-flash-low is not recognized as a known model or custom model in settings',
+      'Available models:',
+      '  Gemini Neon (High)',
+      '  Gemini Neon (Low)',
+      '  Gemini Carbon (Medium)',
+    ].join('\n');
+    const { run, calls } = fakeRunner(JSON.stringify({ event: 'result', result: { status: 'ERROR', error } }), { status: 1 });
+    const err = await new AntigravityLlm({ model: 'gemini-3.8-flash-low', effort: 'low', cmd: 'agy', run }).digest(REQ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AntigravityModelError);
+    expect((err as AntigravityModelError).available).toEqual(['Gemini Neon (High)', 'Gemini Neon (Low)', 'Gemini Carbon (Medium)']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('reads no models when agy lists none', () => {
+    expect(availableModels('model x is not recognized as a known model')).toEqual([]);
   });
 
   it('maps auth, quota, refusal, and timeout errors', async () => {
