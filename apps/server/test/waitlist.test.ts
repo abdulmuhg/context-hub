@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openDb, type Db } from '../src/db.js';
-import { addToWaitlist, countWaitlist, listWaitlist, normalizeEmail, removeFromWaitlist, WAITLIST_MAX } from '../src/waitlist.js';
+import { addToWaitlist, countWaitlist, listWaitlist, normalizeEmail, removeFromWaitlist, WAITLIST_DAILY_MAX, WAITLIST_MAX } from '../src/waitlist.js';
 
 const NOW = '2026-11-15T00:00:00.000Z';
 let db: Db;
@@ -31,6 +31,16 @@ describe('waitlist', () => {
     })();
     expect(addToWaitlist(db, 'late@example.com', NOW)).toBe('full');
     expect(addToWaitlist(db, 'u1@example.com', NOW)).toBe('exists');
+  });
+
+  it('takes at most the daily number of new addresses in one UTC day, then more the next day', () => {
+    const insert = db.prepare('INSERT INTO waitlist(email, created_at) VALUES (?, ?)');
+    db.transaction(() => {
+      for (let i = 0; i < WAITLIST_DAILY_MAX; i++) insert.run(`d${i}@example.com`, '2026-11-15T08:00:00.000Z');
+    })();
+    expect(addToWaitlist(db, 'late@example.com', '2026-11-15T23:59:00.000Z')).toBe('full');
+    expect(addToWaitlist(db, 'd1@example.com', '2026-11-15T23:59:00.000Z')).toBe('exists');
+    expect(addToWaitlist(db, 'late@example.com', '2026-11-16T00:01:00.000Z')).toBe('added');
   });
 
   it('removes one address', () => {

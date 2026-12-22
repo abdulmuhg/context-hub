@@ -53,6 +53,8 @@ export const LANDING_CSS = `/* context-hub landing page */
 .landing .copyline { margin: 0; }
 .landing form.waitlist { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 0 0 12px; }
 .landing form.waitlist label { display: block; width: 100%; font-weight: 500; }
+/* A field people never see: only form-filling bots put anything in it. */
+.landing .waitlist-trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .landing form.waitlist input[type="email"] {
   flex: 1;
   min-width: 200px;

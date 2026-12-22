@@ -240,6 +240,19 @@ describe('the waitlist form', () => {
     expect(html).toContain('<meta name="robots" content="noindex">');
   });
 
+  it('thanks a bot that fills the hidden field and keeps nothing', async () => {
+    const res = await post(wUrl, 'email=bot%40example.com&website=http%3A%2F%2Fspam.example');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('You are on the list');
+    expect(countWaitlist(wDb)).toBe(0);
+  });
+
+  it('has a hidden field that people do not fill', async () => {
+    const html = await (await fetch(`${wUrl}/`)).text();
+    expect(html).toContain('name="website"');
+    expect(html).toContain('class="waitlist-trap" aria-hidden="true"');
+  });
+
   it('refuses a post from another origin', async () => {
     expect((await post(originUrl, 'email=ada%40example.com', { origin: 'https://evil.example' })).status).toBe(403);
   });

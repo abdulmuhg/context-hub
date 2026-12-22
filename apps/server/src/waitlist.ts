@@ -3,6 +3,12 @@ import type { Db } from './db.js';
 /** The most addresses the waitlist holds; the form is public, so it must not grow without bound. */
 export const WAITLIST_MAX = 10_000;
 
+/**
+ * The most new addresses taken in one UTC day. Per-address limits do not stop a spread-out flood,
+ * so this keeps one bad day from using up the whole list; real sign-ups rarely come near it.
+ */
+export const WAITLIST_DAILY_MAX = 200;
+
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Trimmed, lowercased address, or null when it is not one (or is longer than 254 characters). */
@@ -17,6 +23,9 @@ export function normalizeEmail(raw: string | null): string | null {
 export function addToWaitlist(db: Db, email: string, now: string): 'added' | 'exists' | 'full' {
   if (db.prepare('SELECT 1 FROM waitlist WHERE email = ?').get(email)) return 'exists';
   if (countWaitlist(db) >= WAITLIST_MAX) return 'full';
+  const dayStart = `${now.slice(0, 10)}T00:00:00.000Z`;
+  const today = (db.prepare('SELECT COUNT(*) AS n FROM waitlist WHERE created_at >= ?').get(dayStart) as { n: number }).n;
+  if (today >= WAITLIST_DAILY_MAX) return 'full';
   db.prepare('INSERT INTO waitlist(email, created_at) VALUES (?, ?)').run(email, now);
   return 'added';
 }

@@ -166,6 +166,8 @@ async function joinWaitlist(req: IncomingMessage, res: ServerResponse, ctx: WebC
   } catch {
     return sendDocument(res, 400, landingPage('invalid', ctx.cfg.publicOrigin));
   }
+  // The hidden field is empty for people; a bot that fills it is thanked like anyone, and nothing is kept.
+  if ((form.get('website') ?? '') !== '') return sendDocument(res, 200, waitlistThanksPage());
   const email = normalizeEmail(form.get('email'));
   if (email === null) return sendDocument(res, 400, landingPage('invalid', ctx.cfg.publicOrigin));
   if (addToWaitlist(ctx.db, email, ctx.now()) === 'full') return sendDocument(res, 503, landingPage('full', ctx.cfg.publicOrigin));
