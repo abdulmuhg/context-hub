@@ -513,3 +513,18 @@ describe('naming a Claude app', () => {
     expect(listGrants(db)[0]!.label).toBe('x'.repeat(40));
   });
 });
+
+describe('connecting a Claude app', () => {
+  it('shows the hub address to paste in claude.ai, open while no app is connected', async () => {
+    const html = await page('/sign-ins');
+    expect(html).toContain('Connect a Claude app');
+    expect(html).toContain(`data-copy="${HUB}/mcp"`);
+    expect(html).toContain('<details class="card connect-claude" open>');
+  });
+
+  it('folds the card once a Claude app is connected', async () => {
+    createGrant(db, { clientId: 'c1', clientName: 'Claude', scopes: ['hub.read'] }, clock.toISOString());
+    const html = await page('/sign-ins');
+    expect(html).toContain('<details class="card connect-claude">');
+  });
+});

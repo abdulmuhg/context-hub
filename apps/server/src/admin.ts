@@ -101,6 +101,11 @@ async function dispatch(argv: string[], io: AdminIo): Promise<number> {
       io.out('   Install the hub command, then run hub login and enter this code.');
     }
     io.out('');
+    io.out('3. Connect claude.ai (and every Claude app on that account)');
+    io.out('   In claude.ai: Customize > Connectors > Add custom connector');
+    io.out(base ? `   Address: ${base}/mcp` : "   Address: this hub's address followed by /mcp");
+    io.out('   When it asks for a code, get one from the dashboard: Access > New sign-in code.');
+    io.out('');
     io.out('Both codes are valid for 10 minutes, for one use.');
     return 0;
   }

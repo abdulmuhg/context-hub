@@ -433,6 +433,9 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
 .signin-help summary { cursor: pointer; color: var(--ink); }
 .signin-help ul { padding-left: 18px; margin: 8px 0; }
 .signin-help li { margin: 4px 0; }
+.connect-claude summary { cursor: pointer; list-style: none; }
+.connect-claude summary h2 { display: inline; }
+.connect-claude ol { padding-left: 20px; margin: 8px 0; }
 
 /* The sidebar's collapse button, on wide screens with scripting only. Collapsed, the sidebar keeps
    just the icons, as it does on narrower screens. */
