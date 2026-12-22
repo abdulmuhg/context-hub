@@ -40,7 +40,7 @@ It prints a sign-in code for the dashboard and the line that connects your
 first computer, both valid for 10 minutes and for one use.
 
 Then follow [Using a hub](../docs/using.md). After that, the dashboard's
-**Sign-ins** page makes both kinds of code.
+**Access** page makes both kinds of code.
 
 ## 3. Back up every night
 
