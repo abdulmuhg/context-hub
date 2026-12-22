@@ -17,6 +17,7 @@ import { antigravityInstalled, antigravityMcpRow, runClaudeCommand, summariesRow
 import { ANTIGRAVITY_SKILLS, SLASH_COMMANDS } from './commands.js';
 import { isTrigger, TRIGGERS, type Effort, type Level, type Llm, type Trigger } from '@context-hub/core';
 import {
+  antigravityModelOf,
   DEFAULT_SUMMARY_EFFORT,
   DEFAULT_SUMMARY_MODEL,
   loadConfig,
@@ -110,6 +111,7 @@ Advanced:
   sync [--project P] [--session S] [--dry-run] [--all] [--trigger T]   (--project narrows tracked projects; --all lifts the cap on summaries;
                                        --trigger names what started it on the dashboard: terminal, slash, auto or other)
   summaries [model <id> | effort <level>]   show or change how this computer writes summaries
+  summaries antigravity-model <name>   the model Antigravity uses (with provider antigravity, or auto's fallback)
   summaries provider <claude-code|auto|antigravity>  which local CLI writes summaries (default claude-code)
   resummarize [<project>] [--all] [--model-not ID]   rewrite older summaries with this computer's model
   forget <project> | forget --session <source>:<id>
@@ -700,6 +702,15 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         io.out(`provider: ${current.provider ?? 'claude-code'}`);
         io.out(`model: ${current.model ?? DEFAULT_SUMMARY_MODEL}`);
         io.out(`effort: ${current.effort ?? DEFAULT_SUMMARY_EFFORT}`);
+        io.out(`antigravity model: ${antigravityModelOf({ summaries: current })}`);
+        return 0;
+      }
+      if (what === 'antigravity-model') {
+        const model = need(value, 'Antigravity model name');
+        update(io, (cfg) => {
+          cfg.summaries = { ...cfg.summaries, antigravity_model: model };
+        });
+        io.out(`Antigravity summaries on this computer now use ${model}.`);
         return 0;
       }
       if (what === 'provider') {

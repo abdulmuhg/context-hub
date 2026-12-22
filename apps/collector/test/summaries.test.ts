@@ -172,7 +172,7 @@ describe('stopReason', () => {
   it('stops the run on an Antigravity model the CLI does not know, and names the fix', () => {
     const reason = stopReason(new AntigravityModelError('gemini-3.8-flash-low', ['Gemini Neon (Low)', 'Gemini Carbon (Medium)']));
     expect(reason).toBe(
-      'Antigravity does not know the model "gemini-3.8-flash-low". It lists: Gemini Neon (Low), Gemini Carbon (Medium). Run hub summaries model <name> with one it lists, or hub summaries provider claude-code',
+      'Antigravity does not know the model "gemini-3.8-flash-low". It lists: Gemini Neon (Low), Gemini Carbon (Medium). Run hub summaries antigravity-model <name> with one it lists, or hub summaries provider claude-code',
     );
   });
 });
