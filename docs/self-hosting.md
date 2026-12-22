@@ -42,6 +42,7 @@ interface; only the proxy should reach it.
 |---|---|---|
 | `PUBLIC_URL` | for the Claude apps and the dashboard's secure cookies | The hub's public address, e.g. `https://hub.example.com`. Turns on sign-in for the Claude apps. No path, no trailing slash. With the `deploy/` compose file you do not set it: the file builds it from `HUB_DOMAIN`. |
 | `LANDING` | no | `on` shows a public landing page and a waitlist form at `/` to signed-out visitors. Default off: signed-out `/` is the sign-in page. |
+| `PRIVACY_CONTACT` | no | With `LANDING=on`, the email address the `/privacy` page gives for removal requests. Unset, the page tells visitors to ask the hub's owner. The server refuses to start on a value that is not an email address. |
 | `ANTHROPIC_API_KEY` | no | A fallback only. Computers with Claude Code write their own summaries on your Claude plan, so the hub needs no key. With one set, the hub writes the summaries of sessions that arrive without one (a computer without Claude Code). Billed separately from a Claude subscription. |
 | `DIGEST_MODEL` | no | Default `claude-haiku-5-5`. |
 | `DIGEST_EFFORT` | no | Default `low`. |
