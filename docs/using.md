@@ -1,6 +1,6 @@
 # Using a hub
 
-The examples use `https://hub.abdulmughnialfikri.com`; replace it with your
+The examples use `https://hub.example.com`; replace it with your
 hub's address.
 
 ## 1. Read from the hub in the Claude apps
@@ -9,7 +9,7 @@ claude.ai, the Claude desktop app's chat and Claude mobile connect as a
 custom connector. Add it once, in claude.ai:
 
 1. **Customize > Connectors > Add custom connector.**
-2. URL: `https://hub.abdulmughnialfikri.com/mcp`. The hub also answers on
+2. URL: `https://hub.example.com/mcp`. The hub also answers on
    `/mcp/`, but use the form without the slash. Keep the default settings.
 3. When it asks you to sign in, get a one-time code (see
    [Sign-in codes](#sign-in-codes)) and enter it. Leave **"Also allow it to
@@ -38,7 +38,7 @@ upload token.
 ```mermaid
 flowchart TD
     start([New computer to connect]) --> q1{Is another computer<br/>or a browser already<br/>signed in to the dashboard?}
-    q1 -- Yes --> addc[Dashboard: Sign-ins<br/>› Add a computer]
+    q1 -- Yes --> addc[Dashboard: Computers<br/>› Add a computer]
     q1 -- No --> q2{Who runs the hub?}
     q2 -- Someone else --> owner[Ask the owner for a code<br/>from Add a computer]
     q2 -- You --> server[On the server:<br/>hub-admin device-code]
@@ -51,8 +51,8 @@ flowchart TD
 
 | You are | Get the computer code from |
 |---|---|
-| **Adding another computer** (one computer or browser is already signed in) | The dashboard: **Sign-ins > Add a computer**. It also shows the line to paste for each OS, with the code inside. |
-| **Using someone else's hub** | The hub's owner, from their **Sign-ins > Add a computer**. You never need server access. |
+| **Adding another computer** (one computer or browser is already signed in) | The dashboard: **Computers > Add a computer**. It also shows the line to paste for each OS, with the code inside. |
+| **Using someone else's hub** | The hub's owner, from their **Computers > Add a computer**. You never need server access. |
 | **Hosting the hub, first computer ever** (nothing is signed in yet) | The server: `docker compose exec context-hub hub-admin setup`, which prints the install line with the code inside. |
 
 A computer code only works in the install line or `hub login`, and a sign-in code (for browsers
@@ -61,19 +61,19 @@ Using one in the other's place just says "wrong or expired" and costs nothing.
 
 ### Install and log in
 
-Open **Sign-ins > Add a computer** on the dashboard. It shows one line for
+Open **Computers > Add a computer** on the dashboard. It shows one line for
 each OS with the code already inside. Paste the one for the new computer:
 
 **macOS and Linux:**
 
 ```bash
-curl -fsSL https://hub.abdulmughnialfikri.com/install | sh -s -- --code ABCD-EFGH
+curl -fsSL https://hub.example.com/install | sh -s -- --code ABCD-EFGH
 ```
 
 **Windows** (PowerShell, no extra setup):
 
 ```powershell
-$env:HUB_CODE='ABCD-EFGH'; irm https://hub.abdulmughnialfikri.com/install.ps1 | iex
+$env:HUB_CODE='ABCD-EFGH'; irm https://hub.example.com/install.ps1 | iex
 ```
 
 (`ABCD-EFGH` stands for your own code.) The line needs Node 22 or newer; if it
@@ -94,7 +94,7 @@ If you would rather type it yourself, `hub login` still works: it asks for the
 hub address, a name for the computer and the code.
 
 When it works, the checklist says `Connected to … as "<name>"`, and the
-computer appears on **Sign-ins > Tokens** with its own **Disconnect**, so a
+computer appears on **Access > Tokens** with its own **Disconnect**, so a
 lost computer can be cut off.
 
 ## 3. Choose projects and sync
@@ -261,7 +261,7 @@ To read from the hub inside Antigravity, add the hub's MCP endpoint with a
 read-scope token (`hub-admin token create --label antigravity --scope read`):
 
 ```bash
-agy mcp add --header "Authorization: Bearer <read-token>" context-hub https://hub.abdulmughnialfikri.com/mcp
+agy mcp add --header "Authorization: Bearer <read-token>" context-hub https://hub.example.com/mcp
 ```
 
 | Command | What it does |
@@ -278,16 +278,19 @@ name when there is none.
 
 ## 5. The dashboard
 
-Open the hub's address in a browser: https://hub.abdulmughnialfikri.com.
+Open the hub's address in a browser: https://hub.example.com.
 Signed out, every page is the sign-in screen. Sign in with a one-time code;
 the browser stays signed in for 30 days.
 
 | Page | What it shows |
 |---|---|
-| **Overview** | Healthy or Needs attention, counts, the last sync, the last backup (and whether it reached off-site storage), anything wrong right now, recent activity, and the running version. A **Model spend** card shows what the hub's own fallback key spent today (UTC day), the calls made today and the last 30 days, and the daily limit when one is set. `hub-admin usage [--days N]` gives the same per day, by kind and by project. |
-| **Activity** | Everything saved into the hub and read from it over the last 30 days, and by whom. Under a computer's name it says what started the upload: a terminal, `/hub-sync`, auto sync, or no terminal (anything else, such as a script). |
-| **Projects** | Every project and its summary; open one for its full briefing, recent sessions and notes, and its documents. |
-| **Sign-ins** | Every way in: Claude apps, tokens and browsers, each with a **Disconnect** that asks once and says what breaks. A computer can also be marked **away** (its pages wait quietly) or **retired** (its pages fold into one line); the mark clears by itself at its next sync. |
+| **Feed** | The home page. Recent activity with a 30-day chart, filterable by project and direction, beside a side panel: notifications (problems, away computers, notices), your computers, model spend, the hub's status (last sync, last backup and whether it reached off-site storage) and the running version. The **Model spend** card shows what the hub's own fallback key spent today (UTC day), the calls made today and the last 30 days, and the daily limit when one is set. `hub-admin usage [--days N]` gives the same per day, by kind and by project. |
+| **Activity** | Opened from **See all activity** on the Feed. Everything saved into the hub and read from it over the last 30 days, and by whom. Under a computer's name it says what started the upload: a terminal, `/hub-sync`, auto sync, or no terminal (anything else, such as a script). |
+| **Projects** | Every project and its summary, with a search box; open one for its full briefing, recent sessions and notes, and its documents. |
+| **Computers** | The computers that upload, with when each last synced and was last heard from, and **Add a computer**. A computer can be marked **away** (its pages wait quietly) or **retired** (its pages fold into one line); the mark clears by itself at its next sync. |
+| **Access** | Every way in: Claude apps, tokens and browsers, each with a **Disconnect** that asks once and says what breaks. **New sign-in code** and **Add a computer** make one-time codes, and **Connect a Claude app** shows the address to add in claude.ai. |
+
+With `LANDING=on`, a **Waitlist** page (from the Feed's side panel) lists who joined, and signed-out visitors see the landing page and a `/privacy` page.
 
 ## Sign-in codes
 
@@ -296,7 +299,7 @@ code**: one-time, valid 10 minutes.
 
 ```mermaid
 flowchart LR
-    a[Dashboard: Sign-ins<br/>› New sign-in code] --> code[/Sign-in code/]
+    a[Dashboard: Access<br/>› New sign-in code] --> code[/Sign-in code/]
     b[A connected computer:<br/>hub connect] --> code
     c[On the server:<br/>hub-admin connect-code] --> code
     code --> use1[Browser: the hub's sign-in page]
