@@ -117,6 +117,7 @@ ${alert}
 <form method="post" action="/waitlist" class="waitlist">
 <label for="waitlist-email">Email</label>
 <input type="email" id="waitlist-email" name="email" required maxlength="254" autocomplete="email">
+<div class="waitlist-trap" aria-hidden="true"><label for="waitlist-website">Leave this empty</label><input type="text" id="waitlist-website" name="website" tabindex="-1" autocomplete="off"></div>
 <button type="submit">Join waitlist</button>
 </form>
 <p class="muted">We use your email only to tell you when the hosted hub opens. The <a href="/privacy">privacy page</a> says how to be removed at any time.</p>
