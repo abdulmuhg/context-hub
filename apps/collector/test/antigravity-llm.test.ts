@@ -83,6 +83,47 @@ describe('AntigravityLlm', () => {
     expect(existsSync(pb)).toBe(false);
   });
 
+  it('asks again without --effort when agy refuses it for the model, and leaves it off for later calls', async () => {
+    const refused = JSON.stringify({
+      event: 'result',
+      result: {
+        status: 'ERROR',
+        error: 'invalid model selection (--model "gemini-3.8-flash-low" --effort "low"): --effort is not supported for model "gemini-3.8-flash-low"',
+      },
+    });
+    const calls: string[][] = [];
+    const run: ClaudeRunner = async (_cmd, args) => {
+      calls.push(args);
+      return { status: args.includes('--effort') ? 1 : 0, stdout: args.includes('--effort') ? refused : OK_STREAM, stderr: '', timedOut: false };
+    };
+    const llm = new AntigravityLlm({ model: 'gemini-3.8-flash-low', effort: 'low', cmd: 'agy', run });
+    expect((await llm.digest(REQ)).goal).toBe('Use SQLite.');
+    expect((await llm.digest(REQ)).goal).toBe('Use SQLite.');
+    expect(calls.map((a) => a.includes('--effort'))).toEqual([true, false, false]);
+    expect(calls[1]).toEqual(expect.arrayContaining(['--model', 'gemini-3.8-flash-low', '--json-schema']));
+  });
+
+  it('asks again without --effort when the refusal comes on stderr', async () => {
+    const calls: string[][] = [];
+    const run: ClaudeRunner = async (_cmd, args) => {
+      calls.push(args);
+      return args.includes('--effort')
+        ? { status: 2, stdout: '', stderr: 'Error: --effort is not supported for model "gemini-3.8-flash-low"', timedOut: false }
+        : { status: 0, stdout: OK_STREAM, stderr: '', timedOut: false };
+    };
+    const llm = new AntigravityLlm({ model: 'gemini-3.8-flash-low', effort: 'low', cmd: 'agy', run });
+    expect((await llm.digest(REQ)).goal).toBe('Use SQLite.');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('reports the error when agy still fails without --effort', async () => {
+    const bad = JSON.stringify({ event: 'result', result: { status: 'ERROR', error: '--effort is not supported for model "x"' } });
+    const { run, calls } = fakeRunner(bad, { status: 1 });
+    const llm = new AntigravityLlm({ model: 'x', effort: 'low', cmd: 'agy', run });
+    await expect(llm.digest(REQ)).rejects.toThrow(/agy reported an error/);
+    expect(calls).toHaveLength(2);
+  });
+
   it('maps auth, quota, refusal, and timeout errors', async () => {
     const errStream = (error: string, finishedReason?: string) =>
       JSON.stringify({ event: 'result', result: { status: 'ERROR', error, finished_reason: finishedReason } });
