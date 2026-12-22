@@ -119,9 +119,9 @@ ${alert}
 <input type="email" id="waitlist-email" name="email" required maxlength="254" autocomplete="email">
 <button type="submit">Join waitlist</button>
 </form>
-<p class="muted">We use your email only to tell you when the hosted hub opens. Ask to be removed at any time.</p>
+<p class="muted">We use your email only to tell you when the hosted hub opens. The <a href="/privacy">privacy page</a> says how to be removed at any time.</p>
 </section>
-<footer class="landing-footer"><a href="${REPO}">GitHub</a><a href="${REPO}/blob/main/docs/using.md">Docs</a><a href="${REPO}/blob/main/SECURITY.md">Security</a></footer>
+<footer class="landing-footer"><a href="${REPO}">GitHub</a><a href="${REPO}/blob/main/docs/using.md">Docs</a><a href="${REPO}/blob/main/SECURITY.md">Security</a><a href="/privacy">Privacy</a></footer>
 </main>`,
     shareTags(origin),
   );
@@ -139,5 +139,51 @@ export function waitlistThanksPage(): string {
 </section>
 </main>`,
     '<meta name="robots" content="noindex">',
+  );
+}
+
+export interface PrivacyView {
+  /** The address people write to about their data (PRIVACY_CONTACT), or null when none is set. */
+  contact: string | null;
+  /** Whether page views are sent to PostHog (POSTHOG_KEY is set). */
+  analytics: boolean;
+}
+
+/**
+ * What this hub's public pages collect and how to be removed. Shown only while the landing page is on,
+ * since that is when strangers can reach the hub. Every statement here is true of the code: change
+ * them together.
+ */
+export function privacyPage(v: PrivacyView): string {
+  const ask =
+    v.contact === null
+      ? 'Ask the owner of this hub, who runs it on their own server.'
+      : `Write to <a href="mailto:${escapeHtml(v.contact)}">${escapeHtml(v.contact)}</a>.`;
+  const analytics = v.analytics
+    ? `<h2>Page views</h2>
+<p>When you open a page, the hub's server tells PostHog, an analytics service, which page it was: the path only, without anything after a question mark. For a signed-in owner it adds a scrambled identifier that changes with every sign-in. Your IP address and browser are not sent, because the server sends the event, not your browser. No analytics cookie is set and no script is loaded for it.</p>`
+    : `<h2>Page views</h2><p>This hub does not send page views to any analytics service.</p>`;
+  return wholeDocument(
+    'Privacy - context-hub',
+    `<main class="landing">${topBar()}
+<section class="landing-hero">
+<h1>Privacy</h1>
+<p class="lede">What this hub's public pages collect, and how to have it removed.</p>
+</section>
+<section>
+<h2>The waitlist</h2>
+<p>If you join the hosted waitlist, the hub keeps your email address and the time you joined. It is used only to tell you when the hosted hub opens, and is not shared or sold. To be removed, or to ask what is kept about you: ${ask}</p>
+${analytics}
+<h2>Cookies</h2>
+<p>Visitors get no cookies. A browser that signs in to the dashboard gets one cookie that keeps it signed in, and nothing else.</p>
+<h2>Fonts and other outside requests</h2>
+<p>Pages load nothing from other sites: no fonts, scripts or images from elsewhere.</p>
+<h2>Logs and limits</h2>
+<p>The hub's own logs record each request's method, path, status and timing, not your address. To stop code guessing and form spam, the server counts failed sign-ins and waitlist posts by address. Those counts live only in its memory, are never written to disk, and are gone when it restarts.</p>
+<h2>The hub's own data</h2>
+<p>The AI-assistant history stored in this hub belongs to its owner and is never shown to visitors. Running your own hub keeps your history on your own server.</p>
+</section>
+<footer class="landing-footer"><a href="/">Home</a><a href="${REPO}">GitHub</a><a href="${REPO}/blob/main/SECURITY.md">Security</a></footer>
+</main>`,
   );
 }
