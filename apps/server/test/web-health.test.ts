@@ -128,6 +128,19 @@ describe('problem rules', () => {
     expect(p.at).toBe(next_attempt_at);
   });
 
+  it('gives the step to redo a summary a computer gave up on, with no next attempt', () => {
+    const id = db.prepare("SELECT session_id FROM digests WHERE status = 'pending'").get() as { session_id: number };
+    db.prepare("UPDATE digests SET status = 'failed', next_attempt_at = NULL, error = 'agy reported an error: boom', written_by = 'PC' WHERE session_id = ?").run(
+      id.session_id,
+    );
+    const p = computeHealth(db, cfg(), NOW).problems[0]!;
+    expect(p.kind).toBe('digest-failed');
+    expect(p.at).toBeUndefined();
+    expect(p.text).not.toContain('Next attempt');
+    expect(p.text).toContain('agy reported an error: boom.');
+    expect(p.text).toContain('run hub resummarize alpha on PC');
+  });
+
   it('lists one line per failed summary', () => {
     for (const r of db.prepare('SELECT session_id FROM digests').all() as { session_id: number }[]) {
       failDigest(db, r.session_id, 'boom', NOW);
