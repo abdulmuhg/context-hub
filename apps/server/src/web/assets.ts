@@ -428,6 +428,11 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
 .signin p { color: var(--muted); margin: 0; }
 .signin input[type="text"] { font-family: var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; min-height: 40px; }
 .signin [role="alert"] { color: var(--danger); }
+.signin button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.signin-help { margin-top: 20px; color: var(--muted); }
+.signin-help summary { cursor: pointer; color: var(--ink); }
+.signin-help ul { padding-left: 18px; margin: 8px 0; }
+.signin-help li { margin: 4px 0; }
 .connect-claude summary { cursor: pointer; list-style: none; }
 .connect-claude summary h2 { display: inline; }
 .connect-claude ol { padding-left: 20px; margin: 8px 0; }
