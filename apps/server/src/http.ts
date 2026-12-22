@@ -16,6 +16,7 @@ import { createConnectCode, noteClientInfo, touchGrant } from './oauth/store.js'
 import { clientInfoOf, type McpCaller } from './mcp.js';
 import { actorFor, checkCredential, type Credential, type Scope } from './tokens.js';
 import { HttpError, parseSession, parseUploadDigest } from './validate.js';
+import { notFoundPage } from './web/html.js';
 import { handleWeb, type WebConfig } from './web/routes.js';
 
 export const MAX_BODY = 20 * 1024 * 1024;
@@ -525,6 +526,10 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
       if (handled) return;
     }
 
+    // A browser asking for a page gets a page; tools and the API keep their JSON.
+    const wantsPage = (method === 'GET' || method === 'HEAD') && /\btext\/html\b/.test(req.headers.accept ?? '');
+    const apiPath = path.startsWith('/api/') || path.startsWith('/mcp') || path.startsWith('/oauth/') || path.startsWith('/.well-known/');
+    if (deps.web && wantsPage && !apiPath) return notFoundPage(res);
     send(res, 404, { error: 'Not found' });
   };
 
