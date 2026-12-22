@@ -7,10 +7,10 @@ export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-// Nothing is loaded from anywhere but this host, the Google Fonts CDN and data: images.
+// Nothing is loaded from anywhere but this host and data: images.
 // No inline script or style is allowed, so the theme switch and the look live in /assets.
 export const CSP =
-  "default-src 'none'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; " +
+  "default-src 'none'; style-src 'self'; " +
   "script-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /** The headers every dashboard answer carries, page or redirect. */

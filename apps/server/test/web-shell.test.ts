@@ -96,7 +96,8 @@ describe('assets', () => {
     expect(css).toContain('[data-theme="dark"]');
     expect(css).toContain('[data-theme="light"]');
     expect(css).toContain('prefers-color-scheme: dark');
-    expect(css).toContain('https://fonts.googleapis.com/css2');
+    // Nothing is fetched from a font CDN: the stack names the fonts and falls back to the system's.
+    expect(css).not.toMatch(/@import|fonts\.googleapis|fonts\.gstatic/);
     expect(css).toContain('Inter');
     expect(css).toContain('JetBrains Mono');
     expect(css).not.toContain('Space Mono');

@@ -7,10 +7,10 @@ import { ICON_SVG, iconPng } from './icon.js';
 // Everything the pages look like and do lives here, because the Content-Security-Policy
 // allows no inline style or script. Both files are served as-is, with no build step.
 
-// The fonts are pulled in from here, not from a <link>, so the signed-out page carries no font URL.
-// Inter for everything people read; JetBrains Mono only for things that are code (keys, ids, versions).
-const CSS = `@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap");
-/* context-hub dashboard: the activity workbench */
+// No web fonts are loaded: every page stays on this host, so no visitor's address goes to a font CDN.
+// Inter and JetBrains Mono are used where the computer has them; otherwise the system's own UI and
+// monospace fonts. JetBrains Mono (or the fallback) is only for things that are code (keys, ids, versions).
+const CSS = `/* context-hub dashboard: the activity workbench */
 :root {
   color-scheme: light;
   --bg: #F6F6F4;
