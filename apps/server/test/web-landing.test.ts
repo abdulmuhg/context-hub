@@ -299,3 +299,25 @@ describe('the privacy page', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('an address the hub does not have', () => {
+  const html = { Accept: 'text/html,application/xhtml+xml' };
+
+  it('shows a browser a page with a way home', async () => {
+    const res = await fetch(`${url}/no-such-page`, { headers: html });
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    const body = await res.text();
+    expect(body).toContain('Page not found');
+    expect(body).toContain('href="/"');
+  });
+
+  it('keeps JSON for tools and for API paths', async () => {
+    const plain = await fetch(`${url}/no-such-page`);
+    expect(plain.status).toBe(404);
+    expect(await plain.json()).toEqual({ error: 'Not found' });
+    const api = await fetch(`${url}/api/no-such-thing`, { headers: html });
+    expect(api.status).toBe(404);
+    expect(api.headers.get('content-type')).toContain('application/json');
+  });
+});
