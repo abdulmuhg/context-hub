@@ -1,5 +1,11 @@
 # context-hub
 
+[![CI](https://github.com/abdulmuhg/context-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulmuhg/context-hub/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![TypeScript](https://img.shields.io/badge/TypeScript-SQLite-3178C6?logo=typescript&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-server-6E56CF)
+![Self-hosted](https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&logoColor=white)
+
 Your AI assistants forget. Your hub does not.
 
 One private briefing per project, written from your Claude Code, Codex and
