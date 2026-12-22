@@ -41,7 +41,7 @@ export function stopReason(e: unknown): string | null {
   if (e instanceof AntigravitySignInError) return 'Antigravity is not signed in. Run: agy';
   if (e instanceof AntigravityModelError) {
     const listed = e.available.length > 0 ? ` It lists: ${e.available.join(', ')}.` : '';
-    return `Antigravity does not know the model "${e.model}".${listed} Run hub summaries model <name> with one it lists, or hub summaries provider claude-code`;
+    return `Antigravity does not know the model "${e.model}".${listed} Run hub summaries antigravity-model <name> with one it lists, or hub summaries provider claude-code`;
   }
   if (e instanceof AntigravityTimeoutError) return `${e.message}, so summaries stopped for this run`;
   return null;

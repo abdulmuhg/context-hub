@@ -1060,6 +1060,19 @@ describe('hub summaries', () => {
     expect(out.join('\n')).toMatch(/provider: antigravity/);
   });
 
+  it('hub summaries antigravity-model keeps the Antigravity model apart from the Claude one', async () => {
+    expect(await run(['summaries', 'model', 'claude-sonnet-5-6'], io)).toBe(0);
+    expect(await run(['summaries', 'antigravity-model', 'Gemini Neon (Low)'], io)).toBe(0);
+    const s = loadConfig(io.hubDir).summaries;
+    expect(s?.model).toBe('claude-sonnet-5-6');
+    expect(s?.antigravity_model).toBe('Gemini Neon (Low)');
+    out = [];
+    await run(['summaries'], io);
+    expect(out.join('\n')).toMatch(/model: claude-sonnet-5-6/);
+    expect(out.join('\n')).toMatch(/antigravity model: Gemini Neon \(Low\)/);
+    expect(await run(['summaries', 'antigravity-model'], io)).toBe(1);
+  });
+
   it('is in the help text', async () => {
     await run([], io);
     expect(err.join('\n')).toMatch(/summaries \[model <id> \| effort <level>\]/);
