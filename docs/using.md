@@ -167,6 +167,37 @@ Documents are not summarised. Assistants see them listed in `get_project`,
 find them with `search` (source `doc`), and read them whole with
 `get_session`. Secrets and personal data are stripped exactly as for sessions.
 
+### Import your Gemini chats
+
+The Gemini apps keep chats in your Google account, not on your computer, so
+they come in from a Google Takeout export, run by hand now and then:
+
+1. Open [takeout.google.com](https://takeout.google.com), click **Deselect
+   all**, then tick **My Activity**.
+2. Under My Activity, click **All activity data included**, deselect all,
+   tick only **Gemini Apps**, and click **OK**.
+3. Click **Multiple formats** and set **Activity records** to **JSON**.
+   The default, HTML, can't be imported.
+4. Create the export and download it when Google emails you, then unzip it.
+5. Import it and upload:
+
+```bash
+hub import gemini ~/Downloads/Takeout   # or the MyActivity.json file itself
+hub sync
+```
+
+Chats go to their own project, `local:gemini`, which the first import starts
+tracking. `--project P` files them under a project you already track instead.
+Importing again is safe: unchanged chats stay as they are, grown ones are
+updated, and a chat a later export no longer holds stays on the hub.
+
+The export is one record per prompt. A record that links to its conversation
+is put back into that chat; prompts with no link are grouped by time, with a
+new chat after an hour's pause, so two chats held at once can merge. Google
+leaves some replies out of the export, and those prompts come in without one.
+Each chat is summarised like a session, up to 20 a sync, so a large
+first import takes a few syncs (or `hub sync --all`).
+
 ### Summaries come from Claude Code on your computer
 
 `hub sync` writes each session's summary, and each project's briefing page,

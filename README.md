@@ -69,7 +69,7 @@ Live at https://hub.abdulmughnialfikri.com, used by its owner. Every push to
 
 | Built | Planned or parked |
 |---|---|
-| Collector for Claude Code, Codex and Antigravity; secret stripping and a personal-data filter | Importer for claude.ai export files (waits on a real export) |
+| Collector for Claude Code, Codex and Antigravity; Gemini chats from a Google export (`hub import gemini`); secret stripping and a personal-data filter | Importer for claude.ai export files (waits on a real export) |
 | Summaries and per-project briefings written on your computer by Claude Code (the hub's key as a fallback), with a review step that drops settled items | ChatGPT and Gemini sign-in |
 | MCP lookups for Claude Code and other tools | A hub for more than one person |
 | Sign-in for claude.ai, desktop and mobile; `save_note` | |

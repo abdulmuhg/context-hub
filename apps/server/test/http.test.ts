@@ -164,6 +164,12 @@ describe('PUT /api/sessions', () => {
     expect(db.prepare('SELECT source, source_session_id FROM sessions').get()).toEqual({ source: 'doc', source_session_id: id });
   });
 
+  it('accepts an imported Gemini chat and queues it for a summary', async () => {
+    const chat = makeSession({ source: 'gemini', source_session_id: 't-20260302T090000Z' });
+    expect((await put(chat)).status).toBe(200);
+    expect(nextDueDigest(db, NOW.toISOString())).toMatchObject({ source: 'gemini', source_session_id: 't-20260302T090000Z' });
+  });
+
   // Review Focus 2
   it('400 when the URL and the body name different sessions', async () => {
     const s = makeSession();
