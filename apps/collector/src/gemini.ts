@@ -58,14 +58,40 @@ function decodeEntities(s: string): string {
     .replace(/&amp;/g, '&');
 }
 
-/** The readable text of a reply, which the export stores as HTML. */
+const BLOCK_END = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'tr', 'table', 'ul', 'ol', 'blockquote']);
+const HIDDEN = new Set(['script', 'style']);
+
+/** The readable text of a reply, which the export stores as HTML. Read tag by tag, so no tag survives in pieces. */
 function htmlToText(html: string): string {
-  const text = html
-    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<\/(p|div|h[1-6]|pre|tr|table|ul|ol|blockquote)>/gi, '\n')
-    .replace(/<[^>]+>/g, '');
+  let text = '';
+  let hidden: string | null = null;
+  let i = 0;
+  while (i < html.length) {
+    const open = html.indexOf('<', i);
+    if (open === -1) {
+      if (hidden === null) text += html.slice(i);
+      break;
+    }
+    if (hidden === null) text += html.slice(i, open);
+    const close = html.indexOf('>', open);
+    if (close === -1) {
+      if (hidden === null) text += html.slice(open);
+      break;
+    }
+    const tag = /^<\s*(\/?)\s*([a-z0-9]+)/i.exec(html.slice(open, close + 1));
+    i = close + 1;
+    if (!tag) continue;
+    const ending = tag[1] === '/';
+    const name = tag[2]!.toLowerCase();
+    if (hidden !== null) {
+      if (ending && name === hidden) hidden = null;
+      continue;
+    }
+    if (!ending && HIDDEN.has(name)) hidden = name;
+    else if (name === 'br') text += '\n';
+    else if (name === 'li' && !ending) text += '\n- ';
+    else if (ending && BLOCK_END.has(name)) text += '\n';
+  }
   return decodeEntities(text)
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
