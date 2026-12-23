@@ -67,6 +67,15 @@ describe('importGemini', () => {
     expect(chatsIn(hubDir)['c-a1b2c3d4e5f6']!.messages.at(-1)).toEqual(['user', 'And one about sun']);
   });
 
+  it('reads a reply tag by tag, so a broken-up tag leaves no markup behind', () => {
+    const dir = tempDir();
+    const html = '<p>Use <code>a &lt; b</code></p><scr<script>alert(1)</script>ipt>x<style>p{}</style>done, 2 < 3';
+    writeRaw(join(dir, 'MyActivity.json'), JSON.stringify([{ title: 'Prompted Compare', time: '2026-03-02T09:00:00Z', safeHtmlItem: [{ html }] }]));
+    const hubDir = tempDir();
+    importGemini(join(dir, 'MyActivity.json'), hubDir, GEMINI_PROJECT);
+    expect(Object.values(chatsIn(hubDir))[0]!.messages[1]).toEqual(['assistant', 'Use a < b\nalert(1)ipt>xdone, 2 < 3']);
+  });
+
   it('refuses a file that is not a list of activity records', () => {
     const dir = tempDir();
     writeRaw(join(dir, 'MyActivity.json'), '{"conversations":[]}');
