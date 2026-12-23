@@ -81,7 +81,7 @@ export function buildMcpServer(db: Db, caller: McpCaller = { canSave: false, act
   server.registerTool(
     'list_projects',
     {
-      description: `List the user's software projects and their AI coding history (Claude Code, Codex, Antigravity, notes saved from chats, and documents synced from their notes files). Projects in the hub: ${names}.`,
+      description: `List the user's software projects and their AI coding history (Claude Code, Codex, Antigravity, Gemini chats imported from a Google export, notes saved from chats, and documents synced from their notes files). Projects in the hub: ${names}.`,
       inputSchema: {},
     },
     async () => {
@@ -117,7 +117,7 @@ export function buildMcpServer(db: Db, caller: McpCaller = { canSave: false, act
       inputSchema: {
         query: z.string().describe('Words or "quoted phrases" to look for'),
         project: z.string().optional().describe('Limit to one project (key or name)'),
-        source: z.enum(['claude-code', 'codex', 'antigravity', 'note', 'doc']).optional().describe('Limit to one tool, or "doc" for documents'),
+        source: z.enum(['claude-code', 'codex', 'antigravity', 'gemini', 'note', 'doc']).optional().describe('Limit to one tool, or "doc" for documents'),
         since: z.string().optional().describe('Earliest date, YYYY-MM-DD'),
         until: z.string().optional().describe('Latest date, YYYY-MM-DD'),
         limit: z.number().int().min(1).max(50).optional().describe('Maximum results. Default 10.'),
