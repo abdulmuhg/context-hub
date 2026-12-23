@@ -1,0 +1,60 @@
+[
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted How do I make a sourdough starter?",
+    "time": "2026-03-02T09:00:00.000Z",
+    "products": ["Gemini Apps"],
+    "activityControls": ["Gemini Apps Activity"],
+    "safeHtmlItem": [{ "html": "<p>Mix flour &amp; water.</p><ul><li>Day 1: 50 g each</li><li>Day 2: feed again</li></ul>" }]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted How warm should it be?",
+    "time": "2026-03-02T09:20:00.000Z",
+    "products": ["Gemini Apps"],
+    "activityControls": ["Gemini Apps Activity"],
+    "safeHtmlItem": [{ "html": "<p>Around 24&#176;C works well.<br>Cooler is slower.</p>" }]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Gave feedback: Good response",
+    "time": "2026-03-02T09:21:00.000Z",
+    "products": ["Gemini Apps"],
+    "activityControls": ["Gemini Apps Activity"]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Plan a three day trip to Lisbon",
+    "time": "2026-03-02T15:00:00.000Z",
+    "products": ["Gemini Apps"],
+    "activityControls": ["Gemini Apps Activity"],
+    "attachedFiles": ["lisbon-map.png"]
+  },
+  {
+    "header": "Gemini",
+    "title": "Used Gemini Apps",
+    "titleUrl": "https://gemini.google.com/app/c/a1b2c3d4e5f6",
+    "time": "2026-03-05T08:01:00.000Z",
+    "products": ["Gemini Apps"],
+    "details": [
+      { "name": "Request", "value": "Write a haiku about rain" },
+      { "name": "Response", "value": "Soft rain on the roof" }
+    ]
+  },
+  {
+    "header": "Gemini",
+    "title": "Used Gemini Apps",
+    "titleUrl": "https://gemini.google.com/app/c/a1b2c3d4e5f6",
+    "time": "2026-03-07T20:00:00.000Z",
+    "products": ["Gemini Apps"],
+    "userInteractions": [
+      {
+        "userInteraction": {
+          "endpoint": "chat",
+          "request": "{\"parts\":[{\"text\":\"Now one about snow\"}]}",
+          "response": "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"White hush on the pines\"}]}}]}"
+        }
+      }
+    ]
+  }
+]

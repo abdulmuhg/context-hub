@@ -30,6 +30,7 @@ import {
   type Config,
   type SummaryProvider,
 } from './config.js';
+import { GEMINI_PROJECT, importGemini } from './gemini.js';
 import { HUB_VERSION } from './version.js';
 import { LOCK_FILE, RERUN_FILE, releaseLock, startLockHeartbeat, waitForLock, type Held } from './lock.js';
 import { Fail, friendlyMessage } from './errors.js';
@@ -124,12 +125,15 @@ Advanced:
   docs [list]                          list the folders of notes uploaded as documents
   docs add <folder> [--project P] [--as LABEL] [--exclude a,b]
                                        upload a folder's Markdown files with its tracked project
-  docs remove <label|folder>           stop uploading a folder (uploaded copies stay)`;
+  docs remove <label|folder>           stop uploading a folder (uploaded copies stay)
+  import gemini <file|folder> [--project P]
+                                       take in a Google Takeout export of Gemini chats (MyActivity.json);
+                                       they upload with the next hub sync, to local:gemini unless P is named`;
 
 const LEVELS: Level[] = ['off', 'warn', 'partial', 'full'];
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const PROVIDERS: SummaryProvider[] = ['auto', 'claude-code', 'antigravity'];
-const SESSION_KEY = /^(claude-code|codex|antigravity):.+$/;
+const SESSION_KEY = /^(claude-code|codex|antigravity|gemini):.+$/;
 
 /**
  * This computer's summary settings with `--provider` and `--model` applied for one run. `--model` names the
@@ -310,6 +314,36 @@ async function personal(io: Io, args: string[]): Promise<void> {
     default:
       throw new Fail(USAGE);
   }
+}
+
+function importCase(io: Io, args: string[]): number {
+  const { values, positionals } = parseArgs({ args, options: { project: { type: 'string' } }, allowPositionals: true });
+  if (positionals[0] !== 'gemini') throw new Fail(USAGE);
+  const path = resolve(need(positionals[1], 'export file or folder'));
+  const cfg = loadConfig(io.hubDir);
+  let project = GEMINI_PROJECT;
+  if (values.project !== undefined) {
+    const matches = cfg.tracked.filter((k) => projectMatches(values.project!, k));
+    // Tracking uploads every session of a project, so an import must never switch it on for a code project.
+    if (matches.length !== 1) {
+      const why = matches.length === 0 ? `No tracked project matches "${values.project}".` : `"${values.project}" matches more than one tracked project.`;
+      throw new Fail(`${why} Leave out --project to use ${GEMINI_PROJECT}, or track the project first.`);
+    }
+    project = matches[0]!;
+  }
+  const r = importGemini(path, io.hubDir, project);
+  if (project === GEMINI_PROJECT && !cfg.tracked.includes(project)) {
+    cfg.tracked.push(project);
+    cfg.declined = cfg.declined.filter((k) => k !== project);
+    saveConfig(io.hubDir, cfg);
+    io.out(`Tracking ${project}, which holds only imported Gemini chats.`);
+  }
+  io.out(`Read ${plural(r.prompts, 'prompt')} from ${r.file}: ${plural(r.chats, 'chat')} (${r.created} new, ${r.updated} changed, ${r.unchanged} unchanged).`);
+  if (r.grouped > 0) io.out(`${plural(r.grouped, 'chat')} had no conversation link, so prompts less than an hour apart were put together.`);
+  if (r.noReply > 0) io.out(`${plural(r.noReply, 'prompt')} came without Gemini's reply; the export left it out.`);
+  if (r.skipped > 0) io.out(`Left out ${plural(r.skipped, 'record')} with no prompt, such as feedback or settings.`);
+  io.out(r.created + r.updated > 0 ? `Run \`hub sync\` to upload them to ${project}.` : 'Nothing new to upload.');
+  return 0;
 }
 
 /** The project a folder of notes belongs to: the one named, or the git repo the folder is in. */
@@ -828,6 +862,8 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
       return 0;
     case 'docs':
       return docsCase(io, rest);
+    case 'import':
+      return importCase(io, rest);
     default:
       throw new Fail(USAGE);
   }
