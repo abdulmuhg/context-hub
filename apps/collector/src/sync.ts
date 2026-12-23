@@ -21,6 +21,7 @@ import {
   type StateEntry,
 } from './config.js';
 import { discoverDocs, docId, readDoc } from './docs.js';
+import { discoverGemini, readGemini } from './gemini.js';
 import { prepareGitChecks } from './git-check.js';
 import { realRunner, type CommandRunner } from './git-facts.js';
 import { applyOverrides, checkoutFor, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
@@ -130,10 +131,12 @@ function scan(opts: Pick<SyncOptions, 'home' | 'hubDir' | 'adapters' | 'git' | '
     }
   }
   files.push(...discoverDocs(cfg.docs, errors));
+  files.push(...discoverGemini(opts.hubDir, errors));
   files.sort((a, b) => Number(a.parent !== null) - Number(b.parent !== null)); // main sessions first
 
   const bySource = new Map(adapters.map((a) => [a.source, a]));
-  const read = (file: SessionFile): RawSession => (file.source === 'doc' ? readDoc(file) : bySource.get(file.source)!.read(file));
+  const read = (file: SessionFile): RawSession =>
+    file.source === 'doc' ? readDoc(file) : file.source === 'gemini' ? readGemini(file) : bySource.get(file.source)!.read(file);
   const keyOf = new Map<string, string>();
   const items: Scanned[] = [];
 
