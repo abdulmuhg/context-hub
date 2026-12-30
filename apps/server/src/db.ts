@@ -336,6 +336,10 @@ const MIGRATIONS: string[] = [
     FROM session_tags st JOIN tags t ON t.id = st.tag_id JOIN tags r ON r.id = COALESCE(t.into_id, t.id)
     WHERE r.hidden = 0;
   `,
+  `
+  -- Projects the owner marked as work, which the graph can leave out. Keys, as in project_merges.
+  CREATE TABLE work_projects (project_key TEXT PRIMARY KEY);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

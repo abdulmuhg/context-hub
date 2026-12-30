@@ -7,6 +7,7 @@ import { escapeHtml, pageShell } from './html.js';
 import { projectHref, sessionHref, sessionName, sourceName, tagHref } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import { projectOptions, timeTag } from './pages.js';
+import { smallGraph } from './graph.js';
 import { parseTagId, sessionTagsCard, shownTag } from './tags.js';
 
 const PAGE_SIZE = 20;
@@ -82,11 +83,12 @@ function marked(snippet: string): string {
     .replace(new RegExp(`[${MARK_START}${MARK_END}]`, 'g'), '');
 }
 
-export function hitItem(h: BrowseHit): string {
+/** `node` is the project the small graph lights up with it. */
+export function hitItem(h: BrowseHit, node: string | null = null): string {
   const name = clip(sessionName(h.title, h.goal), 160);
   const text = h.snippet !== null ? marked(h.snippet) : h.goal !== null && h.goal !== name ? escapeHtml(clip(h.goal, 240)) : '';
   return (
-    `<li class="hit"><a class="hit-name" href="${sessionHref(h.session_id, h.seq)}">${escapeHtml(name)}</a>` +
+    `<li class="hit"${node === null ? '' : ` data-node="p:${escapeHtml(node)}"`}><a class="hit-name" href="${sessionHref(h.session_id, h.seq)}">${escapeHtml(name)}</a>` +
     (text === '' ? '' : `<p class="hit-text">${text}</p>`) +
     `<p class="hit-meta"><span class="tag">${escapeHtml(sourceName(h.source))}</span>` +
     `<a href="${projectHref(h.project)}">${escapeHtml(projectName(h.project))}</a>` +
@@ -123,13 +125,17 @@ export function searchPage(db: Db, asked: SearchQuery, csrf: string, now: string
 
   const exact = hits.filter((h) => h.all_words);
   const loose = hits.filter((h) => !h.all_words);
-  const list = (items: BrowseHit[]): string => (items.length === 0 ? '' : `<ul class="hits">${items.map(hitItem).join('')}</ul>`);
+  const merged = mergedInto(db);
+  const shownAs = (h: BrowseHit): string => merged.get(h.project) ?? h.project;
+  const list = (items: BrowseHit[]): string => (items.length === 0 ? '' : `<ul class="hits">${items.map((h) => hitItem(h, shownAs(h))).join('')}</ul>`);
   const results =
     hits.length === 0
       ? `<p class="empty muted">${q.query === '' ? 'Nothing here yet.' : 'Nothing found. Try fewer words, or clear a filter.'}</p>`
       : (q.query === '' ? `<h2>Newest first</h2>` : '') +
         list(exact) +
         (loose.length === 0 ? '' : `<h2 class="hits-loose">${exact.length === 0 && q.page === 1 ? 'Nothing has every word. ' : ''}These have some of the words</h2>${list(loose)}`);
+  // The projects these results are from, and what links them.
+  const graph = smallGraph(db, q.project !== null ? [q.project] : hits.map(shownAs));
   const links = [
     q.page > 1 ? `<a href="${searchHref(q, q.page - 1)}">Previous</a>` : '',
     more && q.page < LAST_PAGE ? `<a href="${searchHref(q, q.page + 1)}">More results</a>` : '',
@@ -138,7 +144,7 @@ export function searchPage(db: Db, asked: SearchQuery, csrf: string, now: string
     title: 'Search',
     active: 'search',
     csrf,
-    body: `<h1 class="sr">Search</h1>${form}<section class="card">${results}</section>${links === '' ? '' : `<nav class="pager" aria-label="Pages">${links}</nav>`}`,
+    body: `<h1 class="sr">Search</h1>${form}${graph === '' ? '' : '<div class="results">'}<section class="card">${results}</section>${graph === '' ? '' : `<aside class="card">${graph}</aside></div>`}${links === '' ? '' : `<nav class="pager" aria-label="Pages">${links}</nav>`}`,
   });
 }
 

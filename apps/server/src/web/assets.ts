@@ -469,6 +469,49 @@ a.tag:hover { color: var(--ink); }
 .names .merge { margin: 12px 0; }
 h1.wrap { overflow-wrap: anywhere; }
 .merge { margin: 0; }
+.ticks { list-style: none; padding: 0; margin: 0 0 12px; columns: 220px; }
+.ticks li { break-inside: avoid; overflow-wrap: anywhere; }
+.ticks label { display: block; padding: 4px 0; font-weight: 400; }
+
+/* The graph. Without a script it is a plain drawing whose dots are links; the script adds moving,
+   zooming and picking on the full map. */
+.graph { overflow: auto; }
+.graph svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.graph .lines line { stroke: var(--bar); stroke-width: 1.2; }
+.graph .node { text-decoration: none; outline: none; cursor: pointer; }
+.graph .node text { font-size: 12px; text-anchor: middle; fill: var(--ink); paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+.graph .project circle, .dot.project { fill: var(--read); background: var(--read); }
+.graph .topic circle, .dot.topic { fill: var(--warn); background: var(--warn); }
+.graph .topic text { fill: var(--muted); }
+.graph .focus text { font-weight: 700; }
+.graph .node:focus-visible circle { stroke: var(--ink); stroke-width: 3; }
+.graph .node, .graph line { transition: opacity 120ms; }
+.graph svg.picking .node:not(.on), .graph svg.picking line:not(.on) { opacity: 0.16; }
+.graph svg.picking line.on { stroke: var(--muted); stroke-width: 1.8; }
+.graph svg.picking .node.picked text { font-weight: 700; }
+.map { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; margin-bottom: 16px; }
+.map > .graph, .map-side > .card { margin: 0; }
+.map > .graph { padding: 0; }
+.map .graph svg { width: 100%; min-width: 720px; }
+.map .live { overflow: hidden; }
+.map .live svg { min-width: 0; height: clamp(320px, 68vh, 760px); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.map .live svg.moving { cursor: grabbing; }
+.map-side { max-height: clamp(320px, 68vh, 760px); overflow: auto; }
+.map-side h2 a { text-decoration: none; }
+.map-side h3 { font-size: 13px; margin: 16px 0 6px; }
+.map-side .tags { margin: 0 0 12px; }
+.graph-key { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.dot { flex: none; width: 12px; height: 12px; border-radius: 50%; }
+.dot.topic { width: 8px; height: 8px; margin: 0 2px; }
+.graph-tools input { min-width: 220px; }
+html.js .graph-tools .zoom { display: inline-flex; gap: 6px; }
+.zoom button { min-width: 32px; min-height: 32px; padding: 0 10px; }
+.small-graph summary { cursor: pointer; font-weight: 600; }
+.small-graph .graph { margin-top: 8px; }
+.small-graph .graph svg { max-height: 420px; }
+.results { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+.results > .card { margin-top: 0; }
+.with-graph { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 24px; align-items: start; }
 .msgs { list-style: none; padding: 0; margin: 0; }
 .msg { padding: 14px 12px; margin: 0 -12px; border-top: 1px solid var(--hairline); scroll-margin-top: 60px; }
 .msgs li + li { margin-top: 0; }
@@ -536,6 +579,9 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
   .rail { display: contents; }
   .rail .notifications { order: -1; }
   .workbench > * { margin: 0; }
+  .map, .results, .with-graph { grid-template-columns: minmax(0, 1fr); }
+  .map-side { max-height: none; }
+  .results > aside { order: -1; margin: 0; }
   .workbench { gap: 16px; }
 }
 
@@ -891,6 +937,182 @@ const JS = `(function () {
     wrap.addEventListener('focusout', function (event) { if (!pop.hidden && event.relatedTarget && !wrap.contains(event.relatedTarget)) close(false); });
   }
 
+  // A graph: pointing at a dot, or at a result that belongs to one, shows what it links to. On the
+  // full map a dot can also be picked and moved, and the drawing dragged and zoomed.
+  function graph(box) {
+    var svg = box.querySelector('svg');
+    if (!svg) return;
+    var map = box.getAttribute('data-graph') === 'map';
+    var dots = [].slice.call(svg.querySelectorAll('.node')).map(function (el) {
+      var at = el.getAttribute('transform').match(/-?[0-9.]+/g);
+      return { el: el, id: el.getAttribute('data-id'), x: +at[0], y: +at[1], lines: [], near: [] };
+    });
+    [].forEach.call(svg.querySelectorAll('line'), function (el) {
+      var a = dots[el.getAttribute('data-a')], b = dots[el.getAttribute('data-b')];
+      var line = { el: el, a: a, b: b };
+      a.lines.push(line); b.lines.push(line); a.near.push(b); b.near.push(a);
+    });
+    var picked = null;
+    function byId(id) { return dots.filter(function (d) { return d.id === id; })[0] || null; }
+    function dotOf(target) {
+      var el = target.closest && target.closest('.node');
+      return el ? dots.filter(function (d) { return d.el === el; })[0] : null;
+    }
+    // Lights up these dots with their neighbours, or everything when there are none.
+    function light(list) {
+      svg.classList.toggle('picking', list.length > 0);
+      dots.forEach(function (d) {
+        d.el.classList.toggle('on', list.indexOf(d) !== -1 || d.near.some(function (n) { return list.indexOf(n) !== -1; }));
+        d.el.classList.toggle('picked', list.indexOf(d) !== -1);
+        d.lines.forEach(function (l) { l.el.classList.toggle('on', list.indexOf(l.a) !== -1 || list.indexOf(l.b) !== -1); });
+      });
+    }
+    function rest() { light(picked ? [picked] : []); }
+    dots.forEach(function (d) {
+      d.el.addEventListener('pointerenter', function (event) { if (event.pointerType !== 'touch') light([d]); });
+      d.el.addEventListener('pointerleave', rest);
+      d.el.addEventListener('focus', function () { light([d]); });
+      d.el.addEventListener('blur', rest);
+    });
+    if (!map) {
+      [].forEach.call(document.querySelectorAll('[data-node]'), function (item) {
+        var d = byId(item.getAttribute('data-node'));
+        if (!d) return;
+        item.addEventListener('pointerenter', function () { light([d]); });
+        item.addEventListener('pointerleave', rest);
+        item.addEventListener('focusin', function () { light([d]); });
+        item.addEventListener('focusout', rest);
+      });
+      return;
+    }
+
+    box.classList.add('live');
+    var whole = svg.viewBox.baseVal;
+    whole = { x: whole.x, y: whole.y, w: whole.width, h: whole.height };
+    var view;
+    function size() { var r = svg.getBoundingClientRect(); return { left: r.left, top: r.top, w: r.width || 1, h: r.height || 1 }; }
+    function fitScale() { var s = size(); return Math.min(s.w / whole.w, s.h / whole.h); }
+    // Pixels per unit, and the point of the drawing in the middle.
+    function show(scale, cx, cy) {
+      var s = size();
+      scale = Math.max(Math.min(fitScale(), 1) * 0.8, Math.min(4, scale));
+      cx = Math.max(whole.x, Math.min(whole.x + whole.w, cx));
+      cy = Math.max(whole.y, Math.min(whole.y + whole.h, cy));
+      view = { scale: scale, cx: cx, cy: cy };
+      svg.setAttribute('viewBox', [cx - s.w / scale / 2, cy - s.h / scale / 2, s.w / scale, s.h / scale].join(' '));
+    }
+    function fit() { show(Math.min(fitScale(), 1.4), whole.x + whole.w / 2, whole.y + whole.h / 2); }
+    // Zooms while the point under the pointer stays where it is.
+    function zoom(by, px, py) {
+      var s = size(), old = view.scale;
+      var dx = px - s.left - s.w / 2, dy = py - s.top - s.h / 2;
+      var x = view.cx + dx / old, y = view.cy + dy / old;
+      show(old * by, x, y);
+      show(view.scale, x - dx / view.scale, y - dy / view.scale);
+    }
+    function pick(d) {
+      picked = d;
+      rest();
+      var panels = document.querySelectorAll('[data-panel]');
+      for (var i = 0; i < panels.length; i++) panels[i].hidden = panels[i].getAttribute('data-panel') !== (d ? d.id : '');
+    }
+    function place(d, x, y) {
+      d.x = x; d.y = y;
+      d.el.setAttribute('transform', 'translate(' + x + ' ' + y + ')');
+      d.lines.forEach(function (l) {
+        l.el.setAttribute('x1', l.a.x); l.el.setAttribute('y1', l.a.y);
+        l.el.setAttribute('x2', l.b.x); l.el.setAttribute('y2', l.b.y);
+      });
+    }
+    // Names are unreadable with everything in view on a phone, so that starts closer, on the most linked dot.
+    if (fitScale() < 0.7) {
+      var hub = dots.reduce(function (a, b) { return b.near.length > a.near.length ? b : a; });
+      show(0.85, hub.x, hub.y);
+    } else fit();
+    window.addEventListener('resize', function () { show(view.scale, view.cx, view.cy); });
+
+    var down = {}, count = 0, held = null, moved = false, start = null, apart = 0;
+    svg.addEventListener('dragstart', function (event) { event.preventDefault(); });
+    svg.addEventListener('pointerdown', function (event) {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      if (!down[event.pointerId]) count++;
+      down[event.pointerId] = { x: event.clientX, y: event.clientY };
+      if (count === 1) { moved = false; held = dotOf(event.target); start = { x: event.clientX, y: event.clientY }; }
+      else { held = null; moved = true; apart = 0; }
+    });
+    svg.addEventListener('pointermove', function (event) {
+      var was = down[event.pointerId];
+      if (!was) return;
+      if (!moved && Math.abs(event.clientX - start.x) + Math.abs(event.clientY - start.y) < 6) return;
+      if (!moved) { moved = true; svg.classList.add('moving'); }
+      try { svg.setPointerCapture(event.pointerId); } catch (e) { /* already lifted */ }
+      var dx = event.clientX - was.x, dy = event.clientY - was.y;
+      down[event.pointerId] = { x: event.clientX, y: event.clientY };
+      if (count > 1) {
+        var two = Object.keys(down).slice(0, 2).map(function (k) { return down[k]; });
+        var now = Math.hypot(two[0].x - two[1].x, two[0].y - two[1].y);
+        show(view.scale, view.cx - dx / 2 / view.scale, view.cy - dy / 2 / view.scale);
+        if (apart > 0 && now > 0) zoom(now / apart, (two[0].x + two[1].x) / 2, (two[0].y + two[1].y) / 2);
+        apart = now;
+      } else if (held) {
+        var mx = dx / view.scale, my = dy / view.scale;
+        // A dot with no other link goes along; the rest give a little.
+        held.near.forEach(function (n) { var give = n.near.length === 1 ? 1 : 0.25; place(n, n.x + mx * give, n.y + my * give); });
+        place(held, held.x + mx, held.y + my);
+      } else show(view.scale, view.cx - dx / view.scale, view.cy - dy / view.scale);
+    });
+    function up(event) {
+      if (!down[event.pointerId]) return;
+      delete down[event.pointerId];
+      count--;
+      apart = 0;
+      if (count === 0) { held = null; svg.classList.remove('moving'); }
+    }
+    svg.addEventListener('pointerup', up);
+    svg.addEventListener('pointercancel', up);
+    svg.addEventListener('lostpointercapture', up);
+    svg.addEventListener('click', function (event) {
+      if (moved && event.detail !== 0) { moved = false; event.preventDefault(); return; }
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      var d = dotOf(event.target);
+      if (d) event.preventDefault();
+      pick(d);
+    });
+    svg.addEventListener('wheel', function (event) {
+      event.preventDefault();
+      zoom(Math.exp(-Math.max(-60, Math.min(60, event.deltaY * (event.deltaMode ? 20 : 1))) * 0.005), event.clientX, event.clientY);
+    }, { passive: false });
+    document.addEventListener('keydown', function (event) { if (event.key === 'Escape') pick(null); });
+    [].forEach.call(document.querySelectorAll('[data-zoom]'), function (button) {
+      button.addEventListener('click', function () {
+        var how = button.getAttribute('data-zoom'), s = size();
+        if (how === 'fit') fit();
+        else zoom(how === 'in' ? 1.4 : 1 / 1.4, s.left + s.w / 2, s.top + s.h / 2);
+      });
+    });
+    var find = document.getElementById('graph-find');
+    if (find) {
+      var found = function () {
+        var wanted = find.value.trim().toLowerCase();
+        return wanted === '' ? [] : dots.filter(function (d) { return d.el.querySelector('title').textContent.replace(/: [^:]*$/, '').toLowerCase().indexOf(wanted) !== -1; });
+      };
+      find.addEventListener('input', function () {
+        var list = found();
+        if (list.length > 0) light(list); else rest();
+      });
+      find.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        var d = found()[0];
+        if (d) { pick(d); show(Math.max(view.scale, 1), d.x, d.y); }
+      });
+    }
+    // A link to the map can name a dot after its #.
+    var asked = null;
+    try { asked = byId(decodeURIComponent(location.hash.slice(1))); } catch (e) { /* not an address of ours */ }
+    if (asked) { pick(asked); show(Math.max(view.scale, 1), asked.x, asked.y); }
+  }
+
   function wire() {
     var themeButton = document.querySelector('[data-theme-toggle]');
     if (themeButton) {
@@ -967,6 +1189,11 @@ const JS = `(function () {
     }
     localiseTimes();
     regroupFeeds();
+    // The small graph is folded where it would push the results down.
+    var folds = document.querySelectorAll('[data-open-wide]');
+    for (var g = 0; g < folds.length; g++) folds[g].open = window.innerWidth >= 1024;
+    var graphs = document.querySelectorAll('[data-graph]');
+    for (var gr = 0; gr < graphs.length; gr++) graph(graphs[gr]);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);

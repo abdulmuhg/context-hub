@@ -87,6 +87,37 @@ function projectTagCounts(db: Db): { counts: Map<string, Map<number, number>>; t
 /** One passing mention links nothing: a tool counts for a project from its second session on. */
 const counts = (tag: Tag, sessions: number): boolean => sessions >= (tag.kind === 'tool' ? 2 : 1);
 
+export interface TagLinks {
+  tag: Tag;
+  /** Keys of the projects it counts for, two or more. */
+  projects: string[];
+}
+
+export interface ProjectLinks {
+  links: TagLinks[];
+  /** How many projects there are, linked or not. */
+  projects: number;
+}
+
+function linksOf({ counts: all, tags, projects }: ReturnType<typeof projectTagCounts>): ProjectLinks {
+  const having = new Map<number, string[]>();
+  for (const [key, mine] of all) {
+    for (const [id, n] of mine) if (counts(tags.get(id)!, n)) having.set(id, [...(having.get(id) ?? []), key]);
+  }
+  return {
+    links: [...having]
+      .filter(([, keys]) => keys.length > 1 && (projects < ENOUGH || keys.length <= projects * COMMON))
+      .map(([id, keys]) => ({ tag: tags.get(id)!, projects: keys })),
+    projects,
+  };
+}
+
+/** Every tag that links projects, with the projects it links. The graph and the related lists draw the same links. */
+export const projectLinks = (db: Db): ProjectLinks => linksOf(projectTagCounts(db));
+
+/** The tags, from the ones a project has in common with others, that say the most: the rarest first. */
+export const byRarity = (a: TagLinks, b: TagLinks): number => a.projects.length - b.projects.length || a.tag.label.localeCompare(b.tag.label);
+
 export interface ProjectTags {
   /** The project's own tools and topics, most used first. */
   tags: (Tag & { sessions: number })[];
@@ -96,18 +127,15 @@ export interface ProjectTags {
 /** What a project uses, and the projects that share the most of it. `key` is a project's address, not an older name. */
 export function projectTags(db: Db, key: string, limit: number): ProjectTags {
   const all = projectTagCounts(db);
-  const mine = [...(all.counts.get(key) ?? [])]
-    .map(([id, sessions]) => ({ ...all.tags.get(id)!, sessions }))
-    .filter((t) => counts(t, t.sessions));
-  const related = new Map<string, { score: number; tags: { tag: Tag; weight: number }[] }>();
-  for (const { sessions: _own, ...tag } of mine) {
-    const others = [...all.counts].filter(([k, c]) => k !== key && counts(tag, c.get(tag.id) ?? 0)).map(([k]) => k);
-    if (others.length === 0 || (all.projects >= ENOUGH && others.length + 1 > all.projects * COMMON)) continue;
-    const weight = rarity(all.projects, others.length + 1);
-    for (const k of others) {
-      const r = related.get(k) ?? { score: 0, tags: [] };
-      r.score += weight;
-      r.tags.push({ tag, weight });
+  const mine = [...(all.counts.get(key) ?? [])].map(([id, sessions]) => ({ ...all.tags.get(id)!, sessions })).filter((t) => counts(t, t.sessions));
+  const { links, projects } = linksOf(all);
+  const related = new Map<string, { score: number; shared: Tag[] }>();
+  for (const l of links.filter((x) => x.projects.includes(key)).sort(byRarity)) {
+    for (const k of l.projects) {
+      if (k === key) continue;
+      const r = related.get(k) ?? { score: 0, shared: [] };
+      r.score += rarity(projects, l.projects.length);
+      r.shared.push(l.tag);
       related.set(k, r);
     }
   }
@@ -116,6 +144,6 @@ export function projectTags(db: Db, key: string, limit: number): ProjectTags {
     related: [...related]
       .sort(([a, x], [b, y]) => y.score - x.score || a.localeCompare(b))
       .slice(0, limit)
-      .map(([k, r]) => ({ key: k, shared: r.tags.sort((a, b) => b.weight - a.weight).map((t) => t.tag) })),
+      .map(([k, r]) => ({ key: k, shared: r.shared })),
   };
 }
