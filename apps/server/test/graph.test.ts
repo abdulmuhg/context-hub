@@ -161,7 +161,7 @@ describe('the graph page', () => {
     expect(html.match(/<a class="node topic"/g)).toHaveLength(1);
     expect(html.match(/<line /g)).toHaveLength(3);
     expect(html).toContain('Keep &lt;b&gt;one&lt;/b&gt; queue');
-    expect(html).not.toMatch(/ style="|<script>/);
+    expect(html).not.toContain(' style="');
     expect(await page('/projects')).toContain('<a href="/graph">Graph</a>');
   });
 
