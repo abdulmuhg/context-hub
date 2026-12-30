@@ -327,6 +327,13 @@ the browser stays signed in for 30 days.
 | **Computers** | The computers that upload, with when each last synced and was last heard from, and **Add a computer**. A computer can be marked **away** (its pages wait quietly) or **retired** (its pages fold into one line); the mark clears by itself at its next sync. |
 | **Access** | Every way in: Claude apps, tokens and browsers, each with a **Disconnect** that asks once and says what breaks. **New sign-in code** and **Add a computer** make one-time codes, and **Connect a Claude app** shows the address to add in claude.ai. |
 
+With `EXPLORE=on`, every page has a search box, so you can look things up without an assistant:
+
+- **Search** covers sessions, notes and documents, with filters for project, type and date. A word of three letters or more also matches the start of a longer one, words in double quotes match only as written, and results that hold some of the words follow the ones that hold them all. With no words it lists everything, newest first.
+- **A session** opens with its decisions, what was open at its end, and the conversation, tool calls folded. Each decision links to the message behind it. A note or document opens as one text.
+
+What you search for and open here is not written to the activity log.
+
 With `LANDING=on`, a **Waitlist** page (from the Feed's side panel) lists who joined, and signed-out visitors see the landing page and a `/privacy` page.
 
 ## Sign-in codes

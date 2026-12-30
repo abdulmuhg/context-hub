@@ -26,9 +26,10 @@ export type PageviewCapture = ((req: IncomingMessage, status: number, contentTyp
   shutdown?: () => Promise<void>;
 };
 
-/** Collapses dynamic segments so no project key leaves the server. */
+/** Collapses dynamic segments so no project key or session id leaves the server. */
 function templatePath(path: string): string {
-  return path.startsWith('/projects/') ? '/projects/:key' : path;
+  if (path.startsWith('/projects/')) return '/projects/:key';
+  return path.startsWith('/sessions/') ? '/sessions/:id' : path;
 }
 
 const DEFAULT_HOST = 'https://us.i.posthog.com';

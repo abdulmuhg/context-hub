@@ -12,7 +12,7 @@ import { parsePublicUrl } from './oauth/config.js';
 import { parseDailyBudgetUsd, recordUsage } from './usage.js';
 import { DEFAULT_MAX_INPUT_TOKENS, startWorker } from './worker.js';
 import { normalizeEmail } from './waitlist.js';
-import { parseLanding, secureCookiesFor, type WebConfig } from './web/routes.js';
+import { parseSwitch, secureCookiesFor, type WebConfig } from './web/routes.js';
 
 logger.setLevel(parseLogLevel(process.env.LOG_LEVEL));
 
@@ -42,7 +42,8 @@ const web: WebConfig = {
   secureCookies: secureCookiesFor(publicUrl),
   publicOrigin: publicUrl ?? null,
   dailyBudgetUsd,
-  landing: parseLanding(process.env.LANDING),
+  landing: parseSwitch('LANDING', process.env.LANDING),
+  explore: parseSwitch('EXPLORE', process.env.EXPLORE),
   ...(privacyContact ? { privacyContact } : {}),
   ...(posthogOn ? { pageview } : {}),
 };

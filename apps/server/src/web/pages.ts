@@ -9,6 +9,7 @@ import { dailySpend, formatUsd } from '../usage.js';
 import { computeHealth, listComputers, type ComputerView, type Health, type Problem } from './health.js';
 import { escapeHtml, pageShell } from './html.js';
 import { countWaitlist, recentWaitlist } from '../waitlist.js';
+import { sessionHref, sessionName } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import type { WebConfig } from './routes.js';
 import { listBrowsers } from './session.js';
@@ -290,22 +291,12 @@ function projectHint(key: string): string {
   return parts.length > 1 ? parts[parts.length - 2]! : key;
 }
 
-/** The chips and the project picker above a feed. `base` is the page they point at. */
-function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string[]): string {
-  const href = (direction: Direction | null): string => {
-    const p = new URLSearchParams();
-    if (direction !== null) p.set('direction', direction);
-    if (q.project !== null) p.set('project', q.project);
-    const s = p.toString();
-    return s === '' ? base : `${base}?${s}`;
-  };
-  const chips = ([[null, 'All'], ['in', 'Saved'], ['out', 'Read']] as const)
-    .map(([d, label]) => `<a href="${escapeHtml(href(d))}"${d === q.direction ? ' aria-current="page"' : ''}>${label}</a>`)
-    .join('');
+/** The options of a project picker: recent ones first, then the rest by name, scratch folders last. */
+export function projectOptions(projects: string[], selected: string | null): string {
   const option = (k: string): string => {
     const hint = sameName.has(projectName(k)) ? projectHint(k) : '';
     return (
-      `<option value="${escapeHtml(k)}"${hint === '' ? '' : ` data-hint="${escapeHtml(hint)}"`}${k === q.project ? ' selected' : ''}>` +
+      `<option value="${escapeHtml(k)}"${hint === '' ? '' : ` data-hint="${escapeHtml(hint)}"`}${k === selected ? ' selected' : ''}>` +
       `${escapeHtml(projectName(k))}${hint === '' ? '' : ` (${escapeHtml(hint)})`}</option>`
     );
   };
@@ -318,16 +309,31 @@ function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string
   const kept = projects.filter((k) => !projectName(k).startsWith('scratch-'));
   const recent = kept.slice(0, RECENT_PROJECTS);
   const rest = kept.slice(RECENT_PROJECTS).sort((a, b) => projectName(a).localeCompare(projectName(b)));
-  const options =
+  return (
     `<option value="">Any project</option>` +
     group('Recent', recent) +
     group('All projects', rest) +
-    group('Scratch', scratch);
+    group('Scratch', scratch)
+  );
+}
+
+/** The chips and the project picker above a feed. `base` is the page they point at. */
+function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string[]): string {
+  const href = (direction: Direction | null): string => {
+    const p = new URLSearchParams();
+    if (direction !== null) p.set('direction', direction);
+    if (q.project !== null) p.set('project', q.project);
+    const s = p.toString();
+    return s === '' ? base : `${base}?${s}`;
+  };
+  const chips = ([[null, 'All'], ['in', 'Saved'], ['out', 'Read']] as const)
+    .map(([d, label]) => `<a href="${escapeHtml(href(d))}"${d === q.direction ? ' aria-current="page"' : ''}>${label}</a>`)
+    .join('');
   return (
     `<div class="feed-filters"><nav class="chips" aria-label="Filter by direction">${chips}</nav>` +
     `<form method="get" action="${base}" class="project-pick" data-autosubmit>` +
     (q.direction === null ? '' : `<input type="hidden" name="direction" value="${q.direction}">`) +
-    `<label class="sr" for="feed-project">Project</label><select id="feed-project" name="project" data-picker>${options}</select>` +
+    `<label class="sr" for="feed-project">Project</label><select id="feed-project" name="project" data-picker>${projectOptions(projects, q.project)}</select>` +
     `<button type="submit" class="nojs">Show</button></form></div>`
   );
 }
@@ -663,11 +669,14 @@ const DIGEST: Record<string, string> = {
 /**
  * One project's briefing (spec 3.4): the state page rendered from its Markdown, then the recent
  * sessions and notes. Returns null when no project has that key, which the caller answers 404.
+ * With `explore`, each session and document opens, and the rest are one search away.
  */
-export function projectPage(db: Db, key: string, csrf: string): string | null {
+export function projectPage(db: Db, key: string, csrf: string, explore = false): string | null {
   const resolved = resolveProject(db, key);
   if (!resolved.ok) return null;
   const view = getProject(db, resolved.id, PROJECT_SESSIONS);
+  const all = (type: string, text: string): string =>
+    explore ? `<p class="footnote card-foot"><a href="/search?project=${escapeHtml(encodeURIComponent(view.key))}${type}">${text}</a></p>` : '';
 
   const state =
     view.state === null
@@ -685,7 +694,9 @@ export function projectPage(db: Db, key: string, csrf: string): string | null {
         view.recent
           .map(
             (s) =>
-              `<tr><td class="name">${escapeHtml(s.title)}<span class="sub mono">${escapeHtml(s.session_id)}</span></td>` +
+              `<tr><td class="name">${
+                explore ? `<a href="${sessionHref(s.session_id)}">${escapeHtml(sessionName(s.title, s.digest?.goal ?? null))}</a>` : escapeHtml(s.title)
+              }<span class="sub mono">${escapeHtml(s.session_id)}</span></td>` +
               `<td><span class="tag">${escapeHtml(s.source)}</span></td>` +
               `<td>${s.last_activity_at === null ? '' : timeTag(s.last_activity_at)}</td>` +
               `<td>${escapeHtml(DIGEST[s.digest_status] ?? s.digest_status)}${writer(s)}</td></tr>`,
@@ -701,7 +712,7 @@ export function projectPage(db: Db, key: string, csrf: string): string | null {
         view.documents
           .map(
             (d) =>
-              `<tr><td class="mono">${escapeHtml(d.path)}</td><td>${escapeHtml(d.title)}</td>` +
+              `<tr><td class="mono">${escapeHtml(d.path)}</td><td>${explore ? `<a href="${sessionHref(d.session_id)}">${escapeHtml(d.title)}</a>` : escapeHtml(d.title)}</td>` +
               `<td>${d.updated_at === null ? '' : timeTag(d.updated_at)}</td></tr>`,
           )
           .join('') +
@@ -709,6 +720,7 @@ export function projectPage(db: Db, key: string, csrf: string): string | null {
         (view.document_count > view.documents.length
           ? `<p class="footnote card-foot">The ${view.documents.length} most recently changed of ${view.document_count}.</p>`
           : '') +
+        all('&amp;type=doc', 'Search these documents') +
         `</section>`;
 
   return pageShell({
@@ -718,7 +730,7 @@ export function projectPage(db: Db, key: string, csrf: string): string | null {
     body:
       `<h1>${escapeHtml(view.name)}</h1><p class="intro mono">${escapeHtml(view.key)}</p>` +
       state +
-      `<section class="card"><h2>Recent sessions and notes</h2>${recent}</section>` +
+      `<section class="card"><h2>Recent sessions and notes</h2>${recent}${all('', 'All sessions and notes')}</section>` +
       documents +
       `<p class="footnote">Last synced ${timeTag(view.last_synced_at, 'inline')}</p>`,
   });
