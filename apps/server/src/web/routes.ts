@@ -8,6 +8,8 @@ import { revokeToken } from '../tokens.js';
 import { addToWaitlist, normalizeEmail } from '../waitlist.js';
 import { isAsset, serveAsset } from './assets.js';
 import { landingPage, privacyPage, robotsTxt, waitlistThanksPage } from './landing.js';
+import { addTool, hideTag, mergeTags, refreshTags, renameTag, separateTag } from '../tags.js';
+import { parseTagId, shownTag, tagNotFoundPage, tagPage, tagsPage } from './tags.js';
 import { mergeProject, projectFamily, separateProject } from '../project-merges.js';
 import { decisionsPage, parseDecisions, projectAddress, projectHomePage } from './project.js';
 import { parseAt, parseSearchQuery, SEARCH_BAR, searchPage, sessionNotFoundPage, sessionPage } from './explore.js';
@@ -78,9 +80,11 @@ const PAGES = new Set(['/', '/activity', '/projects', '/computers', '/sign-ins']
 const PROJECT_PREFIX = '/projects/';
 const isPage = (path: string): boolean => PAGES.has(path) || path.startsWith(PROJECT_PREFIX);
 const SESSION_PREFIX = '/sessions/';
-/** The pages a signed-in GET may ask for. The waitlist page exists only while the landing page is on, search and sessions only with EXPLORE=on. */
+const TAG_PREFIX = '/tags/';
+const TAG_ACTIONS = new Set(['/tags/add', '/tags/rename', '/tags/merge', '/tags/separate', '/tags/hide', '/tags/show']);
+/** The pages a signed-in GET may ask for. The waitlist page exists only while the landing page is on, search, sessions and tags only with EXPLORE=on. */
 const isDashboardPage = (path: string, cfg: WebConfig): boolean =>
-  isPage(path) || (cfg.landing && path === '/waitlist') || (cfg.explore === true && (path === '/search' || path.startsWith(SESSION_PREFIX)));
+  isPage(path) || (cfg.landing && path === '/waitlist') || (cfg.explore === true && (path === '/search' || path === '/tags' || path.startsWith(SESSION_PREFIX) || path.startsWith(TAG_PREFIX)));
 
 /**
  * The key or id in `/projects/<encodeURIComponent(key)>` and `/sessions/<encodeURIComponent(id)>`. The path is still percent-encoded here,
@@ -245,6 +249,27 @@ function separate(res: ServerResponse, form: URLSearchParams, session: WebSessio
   toProject(res, key);
 }
 
+/** The owner's changes to a tag: each opens the tag it leaves behind, or the list. An id naming no tag is a 404 that changes nothing. */
+function changeTag(res: ServerResponse, action: string, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
+  if (action === 'add') {
+    const added = addTool(ctx.db, form.get('name') ?? '', form.get('words') ?? '', ctx.now());
+    return added === null ? sendDocument(res, 400, tagsPage(ctx.db, session.csrf, true)) : redirectTo(res, `${TAG_PREFIX}${added}`);
+  }
+  const id = parseTagId(form.get('id'));
+  const into = form.get('into') ?? '';
+  const ok =
+    id !== null &&
+    (action === 'rename'
+      ? renameTag(ctx.db, id, form.get('label') ?? '')
+      : action === 'merge'
+        ? into === '' || mergeTags(ctx.db, id, parseTagId(into) ?? -1)
+        : action === 'separate'
+          ? separateTag(ctx.db, id)
+          : hideTag(ctx.db, id, action === 'hide'));
+  if (!ok) return sendDocument(res, 404, tagNotFoundPage(session.csrf));
+  redirectTo(res, action === 'hide' ? '/tags' : `${TAG_PREFIX}${id}`);
+}
+
 /** Issues a one-time code of the asked purpose and shows it once; any other purpose is a 400 and stores nothing. */
 function issueCode(req: IncomingMessage, res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
   const purpose = form.get('purpose');
@@ -276,7 +301,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     }
     // A POST to a path the dashboard does not own is left to the 404, so the cookie is never
     // even looked up on, say, an unknown /api/ path.
-    if (!ACTIONS.has(path) && !isPage(path)) return false;
+    if (!ACTIONS.has(path) && !isPage(path) && !(ctx.cfg.explore === true && TAG_ACTIONS.has(path))) return false;
     const session = currentSession(req, ctx);
     if (session === null) {
       forbiddenPage(res);
@@ -313,6 +338,10 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     }
     if (ctx.cfg.explore === true && path === '/projects/separate') {
       separate(res, form, session, ctx);
+      return true;
+    }
+    if (TAG_ACTIONS.has(path)) {
+      changeTag(res, path.slice(TAG_PREFIX.length), form, session, ctx);
       return true;
     }
     return false;
@@ -389,6 +418,21 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
   }
   if (path === '/sign-ins') {
     send(200, signInsPage(ctx.db, session.csrf, session.id, ctx.cfg.publicOrigin));
+    return true;
+  }
+  // Every page below shows tags or links to them; new summaries are read for theirs here.
+  if (explore) refreshTags(ctx.db);
+  if (path === '/tags') {
+    send(200, tagsPage(ctx.db, session.csrf));
+    return true;
+  }
+  if (path.startsWith(TAG_PREFIX)) {
+    const id = parseTagId(path.slice(TAG_PREFIX.length));
+    const tag = shownTag(ctx.db, id);
+    if (tag === null) send(404, tagNotFoundPage(session.csrf));
+    // A tag shown as another leads there.
+    else if (tag.id !== id) redirectTo(res, `${TAG_PREFIX}${tag.id}`);
+    else send(200, tagPage(ctx.db, tag, session.csrf));
     return true;
   }
   if (path === '/search') {

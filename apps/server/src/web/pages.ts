@@ -651,7 +651,7 @@ export function projectsPage(db: Db, csrf: string, now: string, explore = false)
       ? ''
       : `<div class="toolbar"><label class="sr" for="project-filter">Filter projects</label>` +
         `<input type="search" id="project-filter" class="jsonly" placeholder="Filter projects" data-filter-rows="table.projects" autocomplete="off">` +
-        `<span class="muted">Newest activity first</span></div>`;
+        `<span class="muted">Newest activity first</span>${explore ? '<a href="/tags">Tags</a>' : ''}</div>`;
   return pageShell({
     title: 'Projects',
     active: 'projects',

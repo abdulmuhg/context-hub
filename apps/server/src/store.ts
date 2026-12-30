@@ -2,6 +2,7 @@ import type { HashedSession, Message, UploadDigest } from '@context-hub/core';
 import type { Db } from './db.js';
 import { digestCounts, getDigest, getProjectState, markDigestPending, markStateDirty, saveComputerOutcome, type DigestRow, type DigestStatus } from './digest-store.js';
 import { deleteSearchRows, searchRowWriter } from './search-rows.js';
+import { forgetTags } from './tags.js';
 
 export function publicId(source: string, id: string): string {
   return `${source}:${id}`;
@@ -92,6 +93,7 @@ export function upsertSession(db: Db, s: HashedSession, now: string): { changed:
 }
 
 function removeSessions(db: Db, rowIds: number[]): number {
+  forgetTags(db, rowIds);
   for (const id of rowIds) {
     const row = db.prepare('SELECT project_id, source FROM sessions WHERE id = ?').get(id) as { project_id: number; source: string } | undefined;
     // Whatever the state page says about this session is about to be untrue. A document never fed it.

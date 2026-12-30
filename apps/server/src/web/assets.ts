@@ -459,6 +459,15 @@ mark { background: color-mix(in srgb, var(--warn) 24%, transparent); color: inhe
 .older li, .merge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .older li { overflow-wrap: anywhere; }
 .older form { margin: 0; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.tags .tag { margin: 0; white-space: normal; overflow-wrap: anywhere; }
+a.tag { text-decoration: none; }
+a.tag:hover { color: var(--ink); }
+.tag-filter { margin: 0; flex-basis: 100%; }
+.related { margin-top: 20px; }
+.merge input[type="text"] { width: 220px; max-width: 100%; }
+.names .merge { margin: 12px 0; }
+h1.wrap { overflow-wrap: anywhere; }
 .merge { margin: 0; }
 .msgs { list-style: none; padding: 0; margin: 0; }
 .msg { padding: 14px 12px; margin: 0 -12px; border-top: 1px solid var(--hairline); scroll-margin-top: 60px; }

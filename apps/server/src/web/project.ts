@@ -6,6 +6,7 @@ import { escapeHtml, pageShell } from './html.js';
 import { projectHref, sessionHref, sessionName, sourceName } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import { projectOptions, timeTag } from './pages.js';
+import { projectTagsCard } from './tags.js';
 
 const SESSIONS = 10;
 const DOCUMENTS = 20;
@@ -167,6 +168,7 @@ export function projectHomePage(db: Db, key: string, csrf: string): string {
           search('', 'Search everything in this project'),
       ) +
       documents +
+      projectTagsCard(db, main.key) +
       (said.rest.trim() === '' ? '' : card('About', prose(said.rest))) +
       (isScratch(main.key) ? '' : namesCard(db, main, older, csrf)) +
       `<p class="footnote">Last synced ${timeTag(lastSynced(db, members), 'inline')}</p>`,
