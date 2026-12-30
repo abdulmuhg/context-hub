@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { openDb, SCHEMA_VERSION, type Db } from '../src/db.js';
 import { projectsNeedingPage } from '../src/digest-store.js';
 
+function unmigrate18(db: Db): void {
+  db.exec('DROP VIEW shown_tags; DROP TABLE tag_words; DROP TABLE session_tagged; DROP TABLE session_tags; DROP TABLE tags;');
+}
+
 function unmigrate17(db: Db): void {
+  unmigrate18(db);
   db.exec('DROP TABLE project_merges');
 }
 
@@ -282,6 +287,19 @@ describe('migration 17', () => {
     const db = openDb(path);
     expect(db.prepare('SELECT COUNT(*) AS n FROM project_merges').get()).toEqual({ n: 0 });
     expect(() => db.prepare("INSERT INTO project_merges(project_key, into_key, created_at) VALUES ('a', 'a', 'now')").run()).toThrow(/CHECK/);
+    db.close();
+  });
+});
+
+describe('migration 18', () => {
+  it('adds empty tags beside the sessions already stored', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hub-db-')), 'hub.sqlite');
+    const old = openDb(path);
+    unmigrate18(old);
+    old.pragma('user_version = 17');
+    old.close();
+    const db = openDb(path);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM shown_tags').get()).toEqual({ n: 0 });
     db.close();
   });
 });

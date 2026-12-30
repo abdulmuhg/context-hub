@@ -4,9 +4,10 @@ import type { Db } from '../db.js';
 import { listMergedProjects, mergedInto, projectFamily } from '../project-merges.js';
 import { documentPath, getSessionDigest, getSessionPage, projectName, splitPublicId } from '../store.js';
 import { escapeHtml, pageShell } from './html.js';
-import { projectHref, sessionHref, sessionName, sourceName } from './links.js';
+import { projectHref, sessionHref, sessionName, sourceName, tagHref } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import { projectOptions, timeTag } from './pages.js';
+import { parseTagId, sessionTagsCard, shownTag } from './tags.js';
 
 const PAGE_SIZE = 20;
 const LAST_PAGE = 10;
@@ -39,6 +40,8 @@ export interface SearchQuery {
   project: string | null;
   type: BrowseType | null;
   days: number | null;
+  /** A tag's id. The page drops one that does not exist. */
+  tag: number | null;
   page: number;
 }
 
@@ -50,6 +53,7 @@ export function parseSearchQuery(params: URLSearchParams): SearchQuery {
     project: params.get('project') || null,
     type: TYPES.find(([t]) => t === params.get('type'))?.[0] ?? null,
     days: PERIODS.find(([d]) => String(d) === params.get('days'))?.[0] ?? null,
+    tag: parseTagId(params.get('tag')),
     page: /^[1-9]\d{0,2}$/.test(page) ? Math.min(LAST_PAGE, Number(page)) : 1,
   };
 }
@@ -60,6 +64,7 @@ function searchHref(q: SearchQuery, page: number): string {
   if (q.project !== null) p.set('project', q.project);
   if (q.type !== null) p.set('type', q.type);
   if (q.days !== null) p.set('days', String(q.days));
+  if (q.tag !== null) p.set('tag', String(q.tag));
   if (page > 1) p.set('page', String(page));
   return escapeHtml(`/search?${p.toString()}`);
 }
@@ -77,7 +82,7 @@ function marked(snippet: string): string {
     .replace(new RegExp(`[${MARK_START}${MARK_END}]`, 'g'), '');
 }
 
-function hitItem(h: BrowseHit): string {
+export function hitItem(h: BrowseHit): string {
   const name = clip(sessionName(h.title, h.goal), 160);
   const text = h.snippet !== null ? marked(h.snippet) : h.goal !== null && h.goal !== name ? escapeHtml(clip(h.goal, 240)) : '';
   return (
@@ -96,10 +101,12 @@ export function searchPage(db: Db, asked: SearchQuery, csrf: string, now: string
   const keys = listMergedProjects(db).map((p) => p.key);
   // An older name asks for the project it is shown under, which holds both.
   const wanted = asked.project === null ? null : (mergedInto(db).get(asked.project) ?? asked.project);
-  const q = { ...asked, project: wanted !== null && keys.includes(wanted) ? wanted : null };
+  const tag = shownTag(db, asked.tag);
+  const q = { ...asked, project: wanted !== null && keys.includes(wanted) ? wanted : null, tag: tag?.id ?? null };
   const { hits, more } = browse(db, {
     query: q.query,
     ...(q.project === null ? {} : { projectIds: projectFamily(db, q.project).map((m) => m.id) }),
+    ...(q.tag === null ? {} : { tagId: q.tag }),
     ...(q.type === null ? {} : { type: q.type }),
     ...(q.days === null ? {} : { since: new Date(Date.parse(now) - q.days * 86_400_000).toISOString().slice(0, 10) }),
     offset: (q.page - 1) * PAGE_SIZE,
@@ -112,7 +119,7 @@ export function searchPage(db: Db, asked: SearchQuery, csrf: string, now: string
     `<label class="sr" for="project">Project</label><select id="project" name="project" data-picker>${projectOptions(keys, q.project)}</select>` +
     select('type', 'Type', option('', 'Any type', q.type === null) + TYPES.map(([t, label]) => option(t, label, t === q.type)).join('')) +
     select('days', 'Date', option('', 'Any time', q.days === null) + PERIODS.map(([d, label]) => option(String(d), label, d === q.days)).join('')) +
-    `</div></form>`;
+    `</div>${tag === null ? '' : `<input type="hidden" name="tag" value="${tag.id}"><p class="tag-filter">With the tag <a class="tag" href="${tagHref(tag.id)}">${escapeHtml(tag.label)}</a> <a href="${searchHref({ ...q, tag: null }, 1)}">Clear</a></p>`}</form>`;
 
   const exact = hits.filter((h) => h.all_words);
   const loose = hits.filter((h) => !h.all_words);
@@ -228,7 +235,7 @@ export function sessionPage(db: Db, sessionId: string, at: number, csrf: string)
     title: name,
     active: 'projects',
     csrf,
-    body: `<h1>${escapeHtml(name)}</h1>${meta}${summary}${from > 0 ? pager : ''}${content}${pager}`,
+    body: `<h1>${escapeHtml(name)}</h1>${meta}${summary}${digest === null ? '' : sessionTagsCard(db, digest.session_id)}${from > 0 ? pager : ''}${content}${pager}`,
   });
 }
 

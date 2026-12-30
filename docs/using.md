@@ -333,6 +333,7 @@ With `EXPLORE=on`, every page has a search box, so you can look things up withou
 - **A session** opens with its decisions, what was open at its end, and the conversation, tool calls folded. Each decision links to the message behind it. A note or document opens as one text.
 - **A project** opens with where it stands now, then what is open, past decisions, and its sessions and documents. Every decision its sessions recorded is listed too, each with a link to the message behind it.
 - **Older names**, at the bottom of a project's page, shows a project that was once stored under another name together with this one: one line in the list, one page, one search filter. Nothing stored moves, **Separate** undoes it, and assistants still see both names.
+- **Tags** are read from the summaries of sessions and notes by rules, without a model: tools and services by name, tickets (`APP-123`), pull requests, and the files and links a summary lists. Each opens a page with its projects and sessions, and filters a search. A session shows the sessions that share the rarest of its tags, and a project the projects that use the same tools. On a tag's page you can rename it, merge it with another or remove it; **Tags**, on the Projects page, lists them all and takes tools of your own. A pull request written only as a number counts for the project the session is in.
 - **Scratch folders** fold into one line under the project list.
 
 What you search for and open here is not written to the activity log.

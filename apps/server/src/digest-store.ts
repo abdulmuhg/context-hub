@@ -1,6 +1,7 @@
 import { renderDigest, type DigestBody, type DigestItem, type UploadDigest } from '@context-hub/core';
 import type { Db } from './db.js';
 import { deleteDigestRow, searchRowWriter } from './search-rows.js';
+import { forgetTags } from './tags.js';
 
 export type { DigestBody, DigestItem };
 
@@ -109,6 +110,7 @@ export function markSummaryToFollow(db: Db, sessionRowId: number, now: string): 
        WHERE session_id = ?`,
     ).run(now, sessionRowId);
     deleteDigestRow(db, sessionRowId);
+    forgetTags(db, [sessionRowId]);
     const session = db.prepare('SELECT project_id FROM sessions WHERE id = ?').get(sessionRowId) as { project_id: number } | undefined;
     if (session) markStateDirty(db, session.project_id);
   })();

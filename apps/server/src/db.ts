@@ -306,6 +306,36 @@ const MIGRATIONS: string[] = [
     CHECK (project_key <> into_key)
   );
   `,
+  `
+  -- Tags read from the sessions' summaries by rules (tag-rules.ts). Filled the first time a page needs them.
+  CREATE TABLE tags (
+    id       INTEGER PRIMARY KEY,
+    kind     TEXT NOT NULL CHECK (kind IN ('tool', 'pr', 'ticket', 'file', 'link', 'topic')),
+    key      TEXT NOT NULL,
+    label    TEXT NOT NULL,
+    -- The owner's changes: another name, taken away, or shown as another tag (never one that is itself shown as a third).
+    renamed  INTEGER NOT NULL DEFAULT 0,
+    hidden   INTEGER NOT NULL DEFAULT 0,
+    into_id  INTEGER REFERENCES tags(id) ON DELETE SET NULL,
+    UNIQUE (kind, key)
+  );
+  CREATE INDEX tags_into ON tags(into_id);
+  CREATE TABLE session_tags (
+    session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    tag_id      INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, tag_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX session_tags_tag ON session_tags(tag_id);
+  -- What each session was last tagged from: the rules, the words and its summary. A different value means it is due again.
+  CREATE TABLE session_tagged (session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, stamp TEXT NOT NULL);
+  -- Tools the owner added to the built-in list, by the words that name them.
+  CREATE TABLE tag_words (word TEXT PRIMARY KEY, label TEXT NOT NULL, created_at TEXT NOT NULL);
+  -- Each session's tags as they are shown. A session with two merged tags has the row twice.
+  CREATE VIEW shown_tags AS
+    SELECT st.session_id, r.id AS tag_id, r.kind, r.label
+    FROM session_tags st JOIN tags t ON t.id = st.tag_id JOIN tags r ON r.id = COALESCE(t.into_id, t.id)
+    WHERE r.hidden = 0;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

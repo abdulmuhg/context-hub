@@ -29,6 +29,7 @@ export type PageviewCapture = ((req: IncomingMessage, status: number, contentTyp
 /** Collapses dynamic segments so no project key or session id leaves the server. */
 function templatePath(path: string): string {
   if (path.startsWith('/projects/')) return '/projects/:key';
+  if (path.startsWith('/tags/')) return '/tags/:id';
   return path.startsWith('/sessions/') ? '/sessions/:id' : path;
 }
 

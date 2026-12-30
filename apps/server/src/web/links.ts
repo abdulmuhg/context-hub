@@ -3,6 +3,8 @@ import { escapeHtml } from './html.js';
 /** Attribute-ready addresses. An id or key is one percent-encoded segment, slashes included. */
 export const projectHref = (key: string): string => `/projects/${escapeHtml(encodeURIComponent(key))}`;
 
+export const tagHref = (id: number): string => `/tags/${id}`;
+
 /** `seq` opens the conversation at that message. */
 export const sessionHref = (sessionId: string, seq: number | null = null): string =>
   `/sessions/${escapeHtml(encodeURIComponent(sessionId))}${seq === null ? '' : `?at=${seq}#m${seq}`}`;

@@ -10,6 +10,8 @@ export interface BrowseOptions {
   query: string;
   /** Only these projects: one, or one and its older names. */
   projectIds?: number[];
+  /** Only sessions with this tag. */
+  tagId?: number;
   type?: BrowseType;
   /** YYYY-MM-DD, inclusive. */
   since?: string;
@@ -68,6 +70,10 @@ function scope(opts: BrowseOptions): { where: string[]; params: (string | number
   if (opts.projectIds !== undefined) {
     where.push(`s.project_id IN (${opts.projectIds.map(() => '?').join(', ')})`);
     params.push(...opts.projectIds);
+  }
+  if (opts.tagId !== undefined) {
+    where.push('s.id IN (SELECT session_id FROM shown_tags WHERE tag_id = ?)');
+    params.push(opts.tagId);
   }
   if (opts.type === 'session') where.push("s.source NOT IN ('note', 'doc')");
   else if (opts.type !== undefined) {
