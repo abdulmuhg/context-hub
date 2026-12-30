@@ -406,7 +406,7 @@ td.spark-col .bars rect.zero { fill: var(--bar); }
 /* A project's page: the state page rendered from its Markdown */
 .state { margin: 0 0 12px; }
 .state > :first-child { margin-top: 0; }
-.state > :last-child { margin-bottom: 0; }
+.state > :last-child, .card > .state:last-child { margin-bottom: 0; }
 .state h1, .state h2 { font-size: 15px; margin: 20px 0 8px; }
 .state h3, .state h4 { font-size: 14px; }
 .lead { font-size: 15px; margin-bottom: 16px; }
@@ -428,6 +428,7 @@ mark { background: color-mix(in srgb, var(--warn) 24%, transparent); color: inhe
 .hit-name:hover { text-decoration: underline; }
 .hit p { margin: 4px 0 0; }
 .hit-meta { color: var(--muted); font-size: 12.5px; }
+.hits + .card-foot { margin-top: 16px; }
 .hits-loose { color: var(--muted); }
 .hits + .hits-loose { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--hairline); }
 .prose, .plain, .digest { overflow-wrap: anywhere; }
@@ -446,6 +447,19 @@ mark { background: color-mix(in srgb, var(--warn) 24%, transparent); color: inhe
 .fold { margin-top: 16px; }
 .fold summary { cursor: pointer; font-weight: 600; }
 .fold ul { margin: 8px 0 0; }
+.fold .table-wrap { margin-top: 12px; }
+.log { padding-left: 20px; }
+.log li { overflow-wrap: anywhere; }
+.log li + li { margin-top: 10px; }
+.from { display: block; color: var(--muted); font-size: 12.5px; }
+.names summary { cursor: pointer; }
+.names summary h2 { display: inline; }
+.names p { margin: 12px 0; }
+.older { list-style: none; padding: 0; margin: 0 0 12px; }
+.older li, .merge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.older li { overflow-wrap: anywhere; }
+.older form { margin: 0; }
+.merge { margin: 0; }
 .msgs { list-style: none; padding: 0; margin: 0; }
 .msg { padding: 14px 12px; margin: 0 -12px; border-top: 1px solid var(--hairline); scroll-margin-top: 60px; }
 .msgs li + li { margin-top: 0; }
@@ -909,14 +923,22 @@ const JS = `(function () {
       filters[f].addEventListener('input', function (event) {
         var input = event.currentTarget;
         var wanted = input.value.trim().toLowerCase();
-        var table = document.querySelector(input.getAttribute('data-filter-rows'));
-        if (!table) return;
-        var rows = table.querySelectorAll('tbody tr');
+        var tables = document.querySelectorAll(input.getAttribute('data-filter-rows'));
         var shown = 0;
-        for (var r = 0; r < rows.length; r++) {
-          var hit = wanted === '' || (rows[r].getAttribute('data-filter-text') || '').indexOf(wanted) !== -1;
-          rows[r].hidden = !hit;
-          if (hit) shown++;
+        for (var t = 0; t < tables.length; t++) {
+          var rows = tables[t].querySelectorAll('tbody tr');
+          var before = shown;
+          for (var r = 0; r < rows.length; r++) {
+            var hit = wanted === '' || (rows[r].getAttribute('data-filter-text') || '').indexOf(wanted) !== -1;
+            rows[r].hidden = !hit;
+            if (hit) shown++;
+          }
+          // A folded list opens while it holds a match, and hides while it holds none.
+          var fold = tables[t].closest('details');
+          if (fold) {
+            fold.open = wanted !== '' && shown > before;
+            fold.hidden = wanted !== '' && shown === before;
+          }
         }
         var none = document.querySelector('.filter-none');
         if (none) none.hidden = shown !== 0;

@@ -1,15 +1,15 @@
 import { activityProjects, countActivity, dailyActivity, listActivity, type Action, type ActivityDay, type ActivityRow, type Direction } from '../activity.js';
 import { installLines } from '../client-dist.js';
 import type { Db } from '../db.js';
+import { listMergedProjects, type MergedProject } from '../project-merges.js';
 import type { HubScope } from '../oauth/config.js';
 import { GRANT_LABEL_MAX, listGrants, type CodePurpose, type GrantRow } from '../oauth/store.js';
-import { getProject, listProjects, projectName, projectSessionsByDay, resolveProject, staleProjectKeys } from '../store.js';
+import { getProject, isScratch, listProjects, projectName, projectSessionsByDay, resolveProject, staleProjectKeys } from '../store.js';
 import { listTokens } from '../tokens.js';
 import { dailySpend, formatUsd } from '../usage.js';
 import { computeHealth, listComputers, type ComputerView, type Health, type Problem } from './health.js';
 import { escapeHtml, pageShell } from './html.js';
 import { countWaitlist, recentWaitlist } from '../waitlist.js';
-import { sessionHref, sessionName } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import type { WebConfig } from './routes.js';
 import { listBrowsers } from './session.js';
@@ -292,7 +292,7 @@ function projectHint(key: string): string {
 }
 
 /** The options of a project picker: recent ones first, then the rest by name, scratch folders last. */
-export function projectOptions(projects: string[], selected: string | null): string {
+export function projectOptions(projects: string[], selected: string | null, none = 'Any project'): string {
   const option = (k: string): string => {
     const hint = sameName.has(projectName(k)) ? projectHint(k) : '';
     return (
@@ -305,12 +305,12 @@ export function projectOptions(projects: string[], selected: string | null): str
   const named = new Map<string, number>();
   for (const k of projects) named.set(projectName(k), (named.get(projectName(k)) ?? 0) + 1);
   const sameName = new Set([...named].filter(([, n]) => n > 1).map(([name]) => name));
-  const scratch = projects.filter((k) => projectName(k).startsWith('scratch-'));
-  const kept = projects.filter((k) => !projectName(k).startsWith('scratch-'));
+  const scratch = projects.filter(isScratch);
+  const kept = projects.filter((k) => !isScratch(k));
   const recent = kept.slice(0, RECENT_PROJECTS);
   const rest = kept.slice(RECENT_PROJECTS).sort((a, b) => projectName(a).localeCompare(projectName(b)));
   return (
-    `<option value="">Any project</option>` +
+    `<option value="">${none}</option>` +
     group('Recent', recent) +
     group('All projects', rest) +
     group('Scratch', scratch)
@@ -610,33 +610,42 @@ export function activityPage(db: Db, q: ActivityQuery, csrf: string): string {
 const SPARK_DAYS = 14;
 
 /** The Projects page (spec 3.4): one line per project with its last 14 days, linking to its briefing. */
-export function projectsPage(db: Db, csrf: string, now: string): string {
-  const projects = listProjects(db);
+export function projectsPage(db: Db, csrf: string, now: string, explore = false): string {
+  const projects: MergedProject[] = explore ? listMergedProjects(db) : listProjects(db).map((p) => ({ ...p, older: [] }));
   const series = projectSessionsByDay(db, now, SPARK_DAYS);
   const stale = staleProjectKeys(db);
   const empty = new Array<number>(SPARK_DAYS).fill(0);
+  const table = (list: MergedProject[]): string =>
+    `<div class="table-wrap"><table class="projects"><thead><tr><th>Project</th><th class="spark-col">Last ${SPARK_DAYS} days</th>` +
+      `<th class="num">Sessions</th><th class="num">Docs</th><th>Last activity</th></tr></thead><tbody>` +
+      list
+        .map((p) => {
+          const days = [p.key, ...p.older].map((k) => series.get(k) ?? empty).reduce((a, b) => a.map((n, i) => n + b[i]!));
+          const recent = days.reduce((a, b) => a + b, 0);
+          return (
+            `<tr data-filter-text="${escapeHtml(`${p.name} ${p.key} ${p.older.join(' ')} ${p.summary ?? ''}`.toLowerCase())}">` +
+            `<td class="name"><a href="/projects/${escapeHtml(encodeURIComponent(p.key))}" title="${escapeHtml(p.key)}">${escapeHtml(p.name)}</a>` +
+            (stale.has(p.key) ? ` <span class="flag warn">page out of date</span>` : '') +
+            `<span class="sub">${p.summary === null ? 'No summary yet' : escapeHtml(p.summary)}</span></td>` +
+            `<td class="spark-col">${bars(days, { width: 98, height: 22, label: `${recent} session${recent === 1 ? '' : 's'} active in the last ${SPARK_DAYS} days` })}</td>` +
+            `<td class="num" data-label="Sessions">${p.session_count}</td>` +
+            `<td class="num" data-label="Docs">${p.doc_count}</td>` +
+            `<td data-label="Last activity">${p.last_activity_at === null ? '' : timeTag(p.last_activity_at, 'ago')}</td></tr>`
+          );
+        })
+        .join('') +
+      `</tbody></table></div>`;
+  // Scratch folders fold away: nobody named them, and there can be as many as real projects.
+  const scratch = explore ? projects.filter((p) => isScratch(p.key)) : [];
+  const named = projects.filter((p) => !scratch.includes(p));
   const body =
     projects.length === 0
       ? `<p class="muted">No projects yet.</p>`
-      : `<div class="table-wrap"><table class="projects"><thead><tr><th>Project</th><th class="spark-col">Last ${SPARK_DAYS} days</th>` +
-        `<th class="num">Sessions</th><th class="num">Docs</th><th>Last activity</th></tr></thead><tbody>` +
-        projects
-          .map((p) => {
-            const days = series.get(p.key) ?? empty;
-            const recent = days.reduce((a, b) => a + b, 0);
-            return (
-              `<tr data-filter-text="${escapeHtml(`${p.name} ${p.key} ${p.summary ?? ''}`.toLowerCase())}">` +
-              `<td class="name"><a href="/projects/${escapeHtml(encodeURIComponent(p.key))}" title="${escapeHtml(p.key)}">${escapeHtml(p.name)}</a>` +
-              (stale.has(p.key) ? ` <span class="flag warn">page out of date</span>` : '') +
-              `<span class="sub">${p.summary === null ? 'No summary yet' : escapeHtml(p.summary)}</span></td>` +
-              `<td class="spark-col">${bars(days, { width: 98, height: 22, label: `${recent} session${recent === 1 ? '' : 's'} active in the last ${SPARK_DAYS} days` })}</td>` +
-              `<td class="num" data-label="Sessions">${p.session_count}</td>` +
-              `<td class="num" data-label="Docs">${p.doc_count}</td>` +
-              `<td data-label="Last activity">${p.last_activity_at === null ? '' : timeTag(p.last_activity_at, 'ago')}</td></tr>`
-            );
-          })
-          .join('') +
-        `</tbody></table></div><p class="muted filter-none" hidden>No project matches.</p>`;
+      : (named.length === 0 ? '' : table(named)) +
+        (scratch.length === 0
+          ? ''
+          : `<details class="fold scratch"><summary>${scratch.length} scratch folder${scratch.length === 1 ? '' : 's'}</summary>${table(scratch)}</details>`) +
+        `<p class="muted filter-none" hidden>No project matches.</p>`;
   const filter =
     projects.length === 0
       ? ''
@@ -669,14 +678,11 @@ const DIGEST: Record<string, string> = {
 /**
  * One project's briefing (spec 3.4): the state page rendered from its Markdown, then the recent
  * sessions and notes. Returns null when no project has that key, which the caller answers 404.
- * With `explore`, each session and document opens, and the rest are one search away.
  */
-export function projectPage(db: Db, key: string, csrf: string, explore = false): string | null {
+export function projectPage(db: Db, key: string, csrf: string): string | null {
   const resolved = resolveProject(db, key);
   if (!resolved.ok) return null;
   const view = getProject(db, resolved.id, PROJECT_SESSIONS);
-  const all = (type: string, text: string): string =>
-    explore ? `<p class="footnote card-foot"><a href="/search?project=${escapeHtml(encodeURIComponent(view.key))}${type}">${text}</a></p>` : '';
 
   const state =
     view.state === null
@@ -694,9 +700,7 @@ export function projectPage(db: Db, key: string, csrf: string, explore = false):
         view.recent
           .map(
             (s) =>
-              `<tr><td class="name">${
-                explore ? `<a href="${sessionHref(s.session_id)}">${escapeHtml(sessionName(s.title, s.digest?.goal ?? null))}</a>` : escapeHtml(s.title)
-              }<span class="sub mono">${escapeHtml(s.session_id)}</span></td>` +
+              `<tr><td class="name">${escapeHtml(s.title)}<span class="sub mono">${escapeHtml(s.session_id)}</span></td>` +
               `<td><span class="tag">${escapeHtml(s.source)}</span></td>` +
               `<td>${s.last_activity_at === null ? '' : timeTag(s.last_activity_at)}</td>` +
               `<td>${escapeHtml(DIGEST[s.digest_status] ?? s.digest_status)}${writer(s)}</td></tr>`,
@@ -712,7 +716,7 @@ export function projectPage(db: Db, key: string, csrf: string, explore = false):
         view.documents
           .map(
             (d) =>
-              `<tr><td class="mono">${escapeHtml(d.path)}</td><td>${explore ? `<a href="${sessionHref(d.session_id)}">${escapeHtml(d.title)}</a>` : escapeHtml(d.title)}</td>` +
+              `<tr><td class="mono">${escapeHtml(d.path)}</td><td>${escapeHtml(d.title)}</td>` +
               `<td>${d.updated_at === null ? '' : timeTag(d.updated_at)}</td></tr>`,
           )
           .join('') +
@@ -720,7 +724,6 @@ export function projectPage(db: Db, key: string, csrf: string, explore = false):
         (view.document_count > view.documents.length
           ? `<p class="footnote card-foot">The ${view.documents.length} most recently changed of ${view.document_count}.</p>`
           : '') +
-        all('&amp;type=doc', 'Search these documents') +
         `</section>`;
 
   return pageShell({
@@ -730,7 +733,7 @@ export function projectPage(db: Db, key: string, csrf: string, explore = false):
     body:
       `<h1>${escapeHtml(view.name)}</h1><p class="intro mono">${escapeHtml(view.key)}</p>` +
       state +
-      `<section class="card"><h2>Recent sessions and notes</h2>${recent}${all('', 'All sessions and notes')}</section>` +
+      `<section class="card"><h2>Recent sessions and notes</h2>${recent}</section>` +
       documents +
       `<p class="footnote">Last synced ${timeTag(view.last_synced_at, 'inline')}</p>`,
   });

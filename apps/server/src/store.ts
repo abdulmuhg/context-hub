@@ -18,6 +18,9 @@ export function projectName(key: string): string {
   return key.split('/').pop() || key;
 }
 
+/** Folders a tool made for a one-off chat, not a project anyone named. */
+export const isScratch = (key: string): boolean => projectName(key).startsWith('scratch-');
+
 function removeContent(db: Db, sessionRowId: number): void {
   db.prepare('DELETE FROM messages WHERE session_id = ?').run(sessionRowId);
   deleteSearchRows(db, sessionRowId);
@@ -111,6 +114,7 @@ export function deleteSession(db: Db, source: string, id: string): number {
 
 export function deleteProject(db: Db, key: string): number {
   return db.transaction((): number => {
+    db.prepare('DELETE FROM project_merges WHERE project_key = ? OR into_key = ?').run(key, key);
     const rows = db
       .prepare('SELECT s.id FROM sessions s JOIN projects p ON p.id = s.project_id WHERE p.key = ?')
       .all(key) as { id: number }[];

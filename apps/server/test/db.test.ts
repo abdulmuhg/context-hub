@@ -5,8 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { openDb, SCHEMA_VERSION, type Db } from '../src/db.js';
 import { projectsNeedingPage } from '../src/digest-store.js';
 
-/** Undoes migration 14 (the waitlist), for the same rewinds. */
+function unmigrate17(db: Db): void {
+  db.exec('DROP TABLE project_merges');
+}
+
 function unmigrate16(db: Db): void {
+  unmigrate17(db);
   for (const c of ['label', 'client_info']) db.exec(`ALTER TABLE oauth_grants DROP COLUMN ${c}`);
 }
 
@@ -15,6 +19,7 @@ function unmigrate15(db: Db): void {
   for (const c of ['heartbeat_at', 'mark', 'marked_at']) db.exec(`ALTER TABLE tokens DROP COLUMN ${c}`);
 }
 
+/** Undoes migration 14 (the waitlist), for the same rewinds. */
 function unmigrate14(db: Db): void {
   unmigrate15(db);
   db.exec('DROP TABLE waitlist');
@@ -263,6 +268,20 @@ describe('migration 16', () => {
     expect(db.prepare('SELECT client_name, label, client_info FROM oauth_grants').all()).toEqual([
       { client_name: 'claude.ai', label: null, client_info: null },
     ]);
+    db.close();
+  });
+});
+
+describe('migration 17', () => {
+  it('adds a place for merged project names, empty at first', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hub-db-')), 'hub.sqlite');
+    const old = openDb(path);
+    unmigrate17(old);
+    old.pragma('user_version = 16');
+    old.close();
+    const db = openDb(path);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM project_merges').get()).toEqual({ n: 0 });
+    expect(() => db.prepare("INSERT INTO project_merges(project_key, into_key, created_at) VALUES ('a', 'a', 'now')").run()).toThrow(/CHECK/);
     db.close();
   });
 });

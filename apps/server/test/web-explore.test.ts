@@ -58,7 +58,9 @@ describe('with EXPLORE off', () => {
     for (const path of ['/', '/projects', '/activity', '/computers', '/sign-ins']) expect(await page(path)).not.toContain(BOX);
     expect((await get('/search?q=login')).status).toBe(404);
     expect((await get('/sessions/claude-code%3As1')).status).toBe(404);
-    expect(await page(`/projects/${encodeURIComponent(ALPHA)}`)).not.toContain('/sessions/');
+    const project = await page(`/projects/${encodeURIComponent(ALPHA)}`);
+    expect(project).not.toContain('/sessions/');
+    expect(project).not.toContain('Where it stands now');
   });
 });
 
