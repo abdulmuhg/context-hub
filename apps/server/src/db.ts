@@ -295,6 +295,17 @@ const MIGRATIONS: string[] = [
   ALTER TABLE oauth_grants ADD COLUMN label TEXT;
   ALTER TABLE oauth_grants ADD COLUMN client_info TEXT;
   `,
+  `
+  -- Projects the owner says are one project under an older name. The dashboard shows project_key's
+  -- sessions under into_key; nothing stored moves, so removing a row undoes it. into_key is never
+  -- itself a project_key here. Keys, not ids: an emptied project loses its row and may come back.
+  CREATE TABLE project_merges (
+    project_key  TEXT PRIMARY KEY,
+    into_key     TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    CHECK (project_key <> into_key)
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

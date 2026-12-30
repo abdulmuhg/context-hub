@@ -1,9 +1,10 @@
 import type { DigestBody } from '@context-hub/core';
 import { browse, MARK_END, MARK_START, type BrowseHit, type BrowseType } from '../browse.js';
 import type { Db } from '../db.js';
-import { documentPath, getSessionDigest, getSessionPage, listProjects, projectName, resolveProject, splitPublicId } from '../store.js';
+import { listMergedProjects, mergedInto, projectFamily } from '../project-merges.js';
+import { documentPath, getSessionDigest, getSessionPage, projectName, splitPublicId } from '../store.js';
 import { escapeHtml, pageShell } from './html.js';
-import { projectHref, sessionHref, sessionName } from './links.js';
+import { projectHref, sessionHref, sessionName, sourceName } from './links.js';
 import { renderMarkdown } from './markdown.js';
 import { projectOptions, timeTag } from './pages.js';
 
@@ -25,16 +26,6 @@ const PERIODS: ReadonlyArray<[number, string]> = [
   [30, 'Last 30 days'],
   [365, 'Last year'],
 ];
-const SOURCES: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-  gemini: 'Gemini',
-  note: 'Note',
-  doc: 'Document',
-};
-const sourceName = (source: string): string => SOURCES[source] ?? source;
-
 const FIELD =
   `<label class="sr" for="hub-search">Search the hub</label>` +
   `<input type="search" id="hub-search" name="q" maxlength="${QUERY_MAX}" placeholder="Search sessions, notes and documents" autocomplete="off"`;
@@ -102,12 +93,13 @@ function hitItem(h: BrowseHit): string {
 
 /** Search for the owner, without an assistant. With no words it lists what the filters cover, newest first. */
 export function searchPage(db: Db, asked: SearchQuery, csrf: string, now: string): string {
-  const keys = listProjects(db).map((p) => p.key);
-  const q = { ...asked, project: asked.project !== null && keys.includes(asked.project) ? asked.project : null };
-  const project = q.project === null ? null : resolveProject(db, q.project);
+  const keys = listMergedProjects(db).map((p) => p.key);
+  // An older name asks for the project it is shown under, which holds both.
+  const wanted = asked.project === null ? null : (mergedInto(db).get(asked.project) ?? asked.project);
+  const q = { ...asked, project: wanted !== null && keys.includes(wanted) ? wanted : null };
   const { hits, more } = browse(db, {
     query: q.query,
-    ...(project?.ok ? { projectId: project.id } : {}),
+    ...(q.project === null ? {} : { projectIds: projectFamily(db, q.project).map((m) => m.id) }),
     ...(q.type === null ? {} : { type: q.type }),
     ...(q.days === null ? {} : { since: new Date(Date.parse(now) - q.days * 86_400_000).toISOString().slice(0, 10) }),
     offset: (q.page - 1) * PAGE_SIZE,

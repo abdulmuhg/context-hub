@@ -331,6 +331,9 @@ With `EXPLORE=on`, every page has a search box, so you can look things up withou
 
 - **Search** covers sessions, notes and documents, with filters for project, type and date. A word of three letters or more also matches the start of a longer one, words in double quotes match only as written, and results that hold some of the words follow the ones that hold them all. With no words it lists everything, newest first.
 - **A session** opens with its decisions, what was open at its end, and the conversation, tool calls folded. Each decision links to the message behind it. A note or document opens as one text.
+- **A project** opens with where it stands now, then what is open, past decisions, and its sessions and documents. Every decision its sessions recorded is listed too, each with a link to the message behind it.
+- **Older names**, at the bottom of a project's page, shows a project that was once stored under another name together with this one: one line in the list, one page, one search filter. Nothing stored moves, **Separate** undoes it, and assistants still see both names.
+- **Scratch folders** fold into one line under the project list.
 
 What you search for and open here is not written to the activity log.
 

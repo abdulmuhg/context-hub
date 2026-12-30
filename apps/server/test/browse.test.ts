@@ -77,7 +77,7 @@ describe('browse', () => {
     saveNote(db, { project: 'alpha', title: 'kiwi', text: 'a note' }, NOW);
     const beta = resolveProject(db, 'local:beta');
     if (!beta.ok) throw new Error('expected a match');
-    expect(ids('kiwi', { projectId: beta.id, type: 'session' })).toEqual(['claude-code:beta']);
+    expect(ids('kiwi', { projectIds: [beta.id], type: 'session' })).toEqual(['claude-code:beta']);
     expect(ids('kiwi', { type: 'doc' })).toEqual(['doc:beta#notes/a.md']);
     expect(ids('kiwi', { type: 'note' })).toHaveLength(1);
     expect(ids('kiwi', { type: 'session', since: '2026-10-01' })).toEqual(['claude-code:beta']);

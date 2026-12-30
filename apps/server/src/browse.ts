@@ -8,7 +8,8 @@ export type BrowseType = 'session' | 'note' | 'doc';
 
 export interface BrowseOptions {
   query: string;
-  projectId?: number;
+  /** Only these projects: one, or one and its older names. */
+  projectIds?: number[];
   type?: BrowseType;
   /** YYYY-MM-DD, inclusive. */
   since?: string;
@@ -64,9 +65,9 @@ const COLUMNS = 's.id, s.source, s.source_session_id, s.title, s.last_activity_a
 function scope(opts: BrowseOptions): { where: string[]; params: (string | number)[] } {
   const where: string[] = [];
   const params: (string | number)[] = [];
-  if (opts.projectId !== undefined) {
-    where.push('s.project_id = ?');
-    params.push(opts.projectId);
+  if (opts.projectIds !== undefined) {
+    where.push(`s.project_id IN (${opts.projectIds.map(() => '?').join(', ')})`);
+    params.push(...opts.projectIds);
   }
   if (opts.type === 'session') where.push("s.source NOT IN ('note', 'doc')");
   else if (opts.type !== undefined) {

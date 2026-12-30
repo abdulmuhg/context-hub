@@ -15,3 +15,14 @@ export function sessionName(title: string, goal: string | null): string {
   const weak = /^[#<(]/.test(title) || /^(new session|untitled|test)$/i.test(title);
   return weak && goal !== null && goal !== '' ? goal : title;
 }
+
+/** The tools the hub stores sessions from, as people write their names. */
+const SOURCES: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+  gemini: 'Gemini',
+  note: 'Note',
+  doc: 'Document',
+};
+export const sourceName = (source: string): string => SOURCES[source] ?? source;

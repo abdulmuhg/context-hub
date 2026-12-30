@@ -8,6 +8,8 @@ import { revokeToken } from '../tokens.js';
 import { addToWaitlist, normalizeEmail } from '../waitlist.js';
 import { isAsset, serveAsset } from './assets.js';
 import { landingPage, privacyPage, robotsTxt, waitlistThanksPage } from './landing.js';
+import { mergeProject, projectFamily, separateProject } from '../project-merges.js';
+import { decisionsPage, parseDecisions, projectAddress, projectHomePage } from './project.js';
 import { parseAt, parseSearchQuery, SEARCH_BAR, searchPage, sessionNotFoundPage, sessionPage } from './explore.js';
 import { atTopOfContent, forbiddenPage, redirectTo, securityHeaders, sendDocument, signInPage } from './html.js';
 import {
@@ -225,6 +227,24 @@ function rename(res: ServerResponse, form: URLSearchParams, session: WebSession,
   redirectTo(res, '/sign-ins');
 }
 
+const toProject = (res: ServerResponse, key: string): void => redirectTo(res, `${PROJECT_PREFIX}${encodeURIComponent(key)}`);
+
+/** Shows one project under another from now on. Nothing stored moves. With no project picked it only goes back. */
+function merge(res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
+  const into = form.get('into') ?? '';
+  const older = form.get('key') ?? '';
+  if (projectFamily(ctx.db, into).length === 0) return sendDocument(res, 404, projectNotFoundPage(session.csrf));
+  if (older !== '' && !mergeProject(ctx.db, older, into, ctx.now())) return sendDocument(res, 404, projectNotFoundPage(session.csrf));
+  toProject(res, into);
+}
+
+/** Shows an older name as its own project again, and opens it. */
+function separate(res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
+  const key = form.get('key') ?? '';
+  if (!separateProject(ctx.db, key)) return sendDocument(res, 404, projectNotFoundPage(session.csrf));
+  toProject(res, key);
+}
+
 /** Issues a one-time code of the asked purpose and shows it once; any other purpose is a 400 and stores nothing. */
 function issueCode(req: IncomingMessage, res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
   const purpose = form.get('purpose');
@@ -285,6 +305,14 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     }
     if (path === '/sign-ins/rename') {
       rename(res, form, session, ctx);
+      return true;
+    }
+    if (ctx.cfg.explore === true && path === '/projects/merge') {
+      merge(res, form, session, ctx);
+      return true;
+    }
+    if (ctx.cfg.explore === true && path === '/projects/separate') {
+      separate(res, form, session, ctx);
       return true;
     }
     return false;
@@ -348,7 +376,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     return true;
   }
   if (path === '/projects') {
-    send(200, projectsPage(ctx.db, session.csrf, ctx.now()));
+    send(200, projectsPage(ctx.db, session.csrf, ctx.now(), explore));
     return true;
   }
   if (path === '/computers') {
@@ -377,7 +405,18 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
   }
   if (path.startsWith(PROJECT_PREFIX)) {
     const key = segmentAfter(PROJECT_PREFIX, path);
-    const html = key === null ? null : projectPage(ctx.db, key, session.csrf, explore);
+    if (explore && key !== null) {
+      const address = projectAddress(ctx.db, key);
+      // An older name leads to the project it is shown under.
+      if (address !== null && address !== key) redirectTo(res, `${PROJECT_PREFIX}${encodeURIComponent(address)}`);
+      else if (address === null) send(404, projectNotFoundPage(session.csrf));
+      else {
+        const page = parseDecisions(params);
+        send(200, page === null ? projectHomePage(ctx.db, key, session.csrf) : decisionsPage(ctx.db, key, page, session.csrf));
+      }
+      return true;
+    }
+    const html = key === null ? null : projectPage(ctx.db, key, session.csrf);
     if (html === null) send(404, projectNotFoundPage(session.csrf));
     else send(200, html);
     return true;
