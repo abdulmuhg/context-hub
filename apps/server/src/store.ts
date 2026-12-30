@@ -379,6 +379,12 @@ export function getProject(db: Db, projectId: number, sessions: number, document
   };
 }
 
+/** A session's digest with its structured body, or null when the session or its digest is missing. */
+export function getSessionDigest(db: Db, source: string, id: string): DigestRow | null {
+  const row = db.prepare('SELECT id FROM sessions WHERE source = ? AND source_session_id = ?').get(source, id) as { id: number } | undefined;
+  return row ? getDigest(db, row.id) : null;
+}
+
 export interface SessionPage {
   session: SessionSummary & { project: string; cwd: string | null; message_count: number; last_synced_at: string };
   messages: Message[];

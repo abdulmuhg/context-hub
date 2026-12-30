@@ -27,6 +27,12 @@ describe('createPageviewCapture', () => {
     expect(sent[0]?.properties).toEqual({ app: 'context-hub', $current_url: '/projects/:key', $pathname: '/projects/:key' });
   });
 
+  it('collapses a session id so it never leaves the server', () => {
+    const { sent, capture } = setup();
+    capture(req('/sessions/claude-code%3Asecret-id?at=4'), 200, HTML, 'csrf-a');
+    expect(sent[0]?.properties).toEqual({ app: 'context-hub', $current_url: '/sessions/:id', $pathname: '/sessions/:id' });
+  });
+
   it('hashes the per-session random value; signed-out views carry no person profile', () => {
     const { sent, capture } = setup();
     capture(req('/'), 200, HTML, 'random-csrf-value');

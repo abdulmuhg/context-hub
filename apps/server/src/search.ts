@@ -7,15 +7,28 @@ import { publicId } from './store.js';
  * filters lose their meaning, so no input can be a syntax error.
  */
 export function toFtsQuery(input: string): string | null {
-  const terms: string[] = [];
+  const terms = searchTerms(input);
+  return terms.length > 0 ? terms.map((t) => `"${t.text}"`).join(' ') : null;
+}
+
+export interface SearchTerm {
+  /** Holds no double quote, so `"${text}"` is always one FTS5 string. */
+  text: string;
+  /** The person put it in double quotes. */
+  quoted: boolean;
+}
+
+/** The words and quoted phrases in what a person typed, in order. */
+export function searchTerms(input: string): SearchTerm[] {
+  const terms: SearchTerm[] = [];
   const re = /"([^"]*)"|(\S+)/g;
   // Control characters (NUL above all) can end the query string early inside SQLite.
   const cleaned = Array.from(input, (c) => (c < ' ' || c === '\x7f' ? ' ' : c)).join('');
   for (const m of cleaned.matchAll(re)) {
-    const term = (m[1] ?? m[2] ?? '').replace(/"/g, ' ').trim();
-    if (term !== '') terms.push(`"${term}"`);
+    const text = (m[1] ?? m[2] ?? '').replace(/"/g, ' ').trim();
+    if (text !== '') terms.push({ text, quoted: m[1] !== undefined });
   }
-  return terms.length > 0 ? terms.join(' ') : null;
+  return terms;
 }
 
 export interface SearchOptions {
@@ -50,7 +63,7 @@ const MAX_LIMIT = 50;
  * Digest hits come first, then titles, then messages and tool calls. Each tier is its own ranked
  * query, so a common word is answered from the digests without ranking every message it is in.
  */
-const TIERS = ['kind : "digest"', 'kind : "title"', '( kind : "message" OR kind : "tool" )'];
+export const TIERS = ['kind : "digest"', 'kind : "title"', '( kind : "message" OR kind : "tool" )'];
 
 export function search(db: Db, opts: SearchOptions): SearchHit[] {
   const fts = toFtsQuery(opts.query);

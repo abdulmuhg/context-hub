@@ -71,6 +71,8 @@ export function sendPage(res: ServerResponse, status: number, title: string, inn
 }
 
 export type NavKey = 'feed' | 'projects' | 'computers' | 'access';
+/** The page a signed-in page belongs to. Search has no entry of its own: its box is on every page. */
+export type ActivePage = NavKey | 'search';
 
 const icon = (paths: string): string => `<svg ${ICON_ATTRS}>${paths}</svg>`;
 
@@ -101,13 +103,15 @@ const SIDEBAR_TOGGLE = `<button type="button" class="icon-button quiet sidebar-t
 
 const SIGN_OUT_ICON = icon('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>');
 
+const CONTENT_START = `<main class="content">`;
+
 /**
  * The signed-in page: a sidebar with the name, the pages, the theme switch and Sign out, then `body`.
  * On wide screens a button collapses it to the icons, and the browser remembers the choice; narrower
  * screens keep only the icons, and on a phone the pages become a bar along the bottom. `body` is
  * trusted HTML the caller has already escaped.
  */
-export function pageShell(o: { title: string; active: NavKey; csrf: string; body: string }): string {
+export function pageShell(o: { title: string; active: ActivePage; csrf: string; body: string }): string {
   const links = NAV.map(
     (n) =>
       `<a href="${n.href}" title="${n.label}"${n.key === o.active ? ' aria-current="page"' : ''}>${n.icon}<span class="nav-label">${n.label}</span></a>`,
@@ -120,8 +124,14 @@ export function pageShell(o: { title: string; active: NavKey; csrf: string; body
     `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${escapeHtml(o.csrf)}">` +
     `<button type="submit" class="quiet sign-out" title="Sign out">${SIGN_OUT_ICON}<span class="nav-label">Sign out</span></button></form></div>` +
     `</header>` +
-    `<main class="content">${o.body}</main></div></body></html>`
+    `${CONTENT_START}${o.body}</main></div></body></html>`
   );
+}
+
+/** Puts trusted HTML at the top of a finished `pageShell` page. Escaped text can't hold the tag it looks for. */
+export function atTopOfContent(page: string, html: string): string {
+  const i = page.indexOf(CONTENT_START) + CONTENT_START.length;
+  return page.slice(0, i) + html + page.slice(i);
 }
 
 /** A 302 to another page. Carries the same headers, and never a body that could leak what was asked for. */
