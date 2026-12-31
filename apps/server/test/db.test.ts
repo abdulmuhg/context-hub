@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { openDb, SCHEMA_VERSION, type Db } from '../src/db.js';
 import { projectsNeedingPage } from '../src/digest-store.js';
 
+function unmigrate19(db: Db): void {
+  db.exec('DROP TABLE work_projects');
+}
+
 function unmigrate18(db: Db): void {
+  unmigrate19(db);
   db.exec('DROP VIEW shown_tags; DROP TABLE tag_words; DROP TABLE session_tagged; DROP TABLE session_tags; DROP TABLE tags;');
 }
 
@@ -300,6 +305,19 @@ describe('migration 18', () => {
     old.close();
     const db = openDb(path);
     expect(db.prepare('SELECT COUNT(*) AS n FROM shown_tags').get()).toEqual({ n: 0 });
+    db.close();
+  });
+});
+
+describe('migration 19', () => {
+  it('starts with no project marked as work', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'hub-db-')), 'hub.sqlite');
+    const old = openDb(path);
+    unmigrate19(old);
+    old.pragma('user_version = 18');
+    old.close();
+    const db = openDb(path);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM work_projects').get()).toEqual({ n: 0 });
     db.close();
   });
 });

@@ -7,6 +7,7 @@ import { getTag, listHidden, listMergedTags, listTags, sessionTags, TAG_LABEL_MA
 import type { TagKind } from '../tag-rules.js';
 import { escapeHtml, pageShell } from './html.js';
 import { hitItem } from './explore.js';
+import { smallGraph } from './graph.js';
 import { projectHref, sessionHref, sessionName, tagHref } from './links.js';
 import { timeTag } from './pages.js';
 
@@ -50,14 +51,15 @@ export function sessionTagsCard(db: Db, sessionRowId: number): string {
 export function projectTagsCard(db: Db, key: string): string {
   const { tags, related } = projectTags(db, key, RELATED);
   if (tags.length === 0 && related.length === 0) return '';
+  const graph = smallGraph(db, [key]);
   return (
-    `<section class="card"><h2>Tags</h2>${chips(tags.slice(0, CHIPS))}` +
+    `<section class="card${graph === '' ? '' : ' with-graph'}"><div><h2>Tags</h2>${chips(tags.slice(0, CHIPS))}` +
     (related.length === 0
       ? ''
       : `<h2 class="related">Related projects</h2><ul class="hits">${related
           .map((r) => `<li class="hit"><a class="hit-name" href="${projectHref(r.key)}">${escapeHtml(projectName(r.key))}</a>${reasons(r.shared)}</li>`)
           .join('')}</ul>`) +
-    `</section>`
+    `</div>${graph}</section>`
   );
 }
 
@@ -86,7 +88,7 @@ export function tagsPage(db: Db, csrf: string, problem = false): string {
     csrf,
     body:
       `<h1>Tags</h1><p class="intro">Read from the summaries of your sessions and notes, by rules and without AI.</p>` +
-      `<div class="toolbar"><label class="sr" for="tag-filter">Filter tags</label><input type="search" id="tag-filter" class="jsonly" placeholder="Filter tags" data-filter-rows="table.tag-list" autocomplete="off"></div>` +
+      `<div class="toolbar"><label class="sr" for="tag-filter">Filter tags</label><input type="search" id="tag-filter" class="jsonly" placeholder="Filter tags" data-filter-rows="table.tag-list" autocomplete="off"><a href="/graph">Graph</a></div>` +
       `<section class="card"><h2>Tools and services</h2>${tools.length === 0 ? `<p class="muted">None yet.</p>` : tagTable(tools, false)}</section>` +
       (shared.length === 0
         ? ''
@@ -168,7 +170,7 @@ export function tagPage(db: Db, tag: TagRow, csrf: string): string {
       }</section>` +
       (hits.length === 0
         ? ''
-        : `<section class="card"><h2>Newest sessions</h2><ul class="hits">${hits.map(hitItem).join('')}</ul>` +
+        : `<section class="card"><h2>Newest sessions</h2><ul class="hits">${hits.map((h) => hitItem(h)).join('')}</ul>` +
           `<p class="footnote card-foot"><a href="${search}">${more ? 'See and search them all' : 'Search these'}</a></p></section>`) +
       change,
   });

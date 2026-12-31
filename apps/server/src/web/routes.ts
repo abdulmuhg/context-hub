@@ -10,6 +10,8 @@ import { isAsset, serveAsset } from './assets.js';
 import { landingPage, privacyPage, robotsTxt, waitlistThanksPage } from './landing.js';
 import { addTool, hideTag, mergeTags, refreshTags, renameTag, separateTag } from '../tags.js';
 import { parseTagId, shownTag, tagNotFoundPage, tagPage, tagsPage } from './tags.js';
+import { setWorkProjects } from '../graph.js';
+import { graphPage } from './graph.js';
 import { mergeProject, projectFamily, separateProject } from '../project-merges.js';
 import { decisionsPage, parseDecisions, projectAddress, projectHomePage } from './project.js';
 import { parseAt, parseSearchQuery, SEARCH_BAR, searchPage, sessionNotFoundPage, sessionPage } from './explore.js';
@@ -82,9 +84,9 @@ const isPage = (path: string): boolean => PAGES.has(path) || path.startsWith(PRO
 const SESSION_PREFIX = '/sessions/';
 const TAG_PREFIX = '/tags/';
 const TAG_ACTIONS = new Set(['/tags/add', '/tags/rename', '/tags/merge', '/tags/separate', '/tags/hide', '/tags/show']);
-/** The pages a signed-in GET may ask for. The waitlist page exists only while the landing page is on, search, sessions and tags only with EXPLORE=on. */
+/** The pages a signed-in GET may ask for. The waitlist page exists only while the landing page is on, search, sessions, tags and the graph only with EXPLORE=on. */
 const isDashboardPage = (path: string, cfg: WebConfig): boolean =>
-  isPage(path) || (cfg.landing && path === '/waitlist') || (cfg.explore === true && (path === '/search' || path === '/tags' || path.startsWith(SESSION_PREFIX) || path.startsWith(TAG_PREFIX)));
+  isPage(path) || (cfg.landing && path === '/waitlist') || (cfg.explore === true && (path === '/search' || path === '/tags' || path === '/graph' || path.startsWith(SESSION_PREFIX) || path.startsWith(TAG_PREFIX)));
 
 /**
  * The key or id in `/projects/<encodeURIComponent(key)>` and `/sessions/<encodeURIComponent(id)>`. The path is still percent-encoded here,
@@ -301,7 +303,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     }
     // A POST to a path the dashboard does not own is left to the 404, so the cookie is never
     // even looked up on, say, an unknown /api/ path.
-    if (!ACTIONS.has(path) && !isPage(path) && !(ctx.cfg.explore === true && TAG_ACTIONS.has(path))) return false;
+    if (!ACTIONS.has(path) && !isPage(path) && !(ctx.cfg.explore === true && (TAG_ACTIONS.has(path) || path === '/graph/work'))) return false;
     const session = currentSession(req, ctx);
     if (session === null) {
       forbiddenPage(res);
@@ -338,6 +340,11 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     }
     if (ctx.cfg.explore === true && path === '/projects/separate') {
       separate(res, form, session, ctx);
+      return true;
+    }
+    if (path === '/graph/work') {
+      setWorkProjects(ctx.db, form.getAll('key'));
+      redirectTo(res, '/graph');
       return true;
     }
     if (TAG_ACTIONS.has(path)) {
@@ -424,6 +431,10 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
   if (explore) refreshTags(ctx.db);
   if (path === '/tags') {
     send(200, tagsPage(ctx.db, session.csrf));
+    return true;
+  }
+  if (path === '/graph') {
+    send(200, graphPage(ctx.db, params.get('work') === 'hide', session.csrf));
     return true;
   }
   if (path.startsWith(TAG_PREFIX)) {
