@@ -21,6 +21,7 @@ const io: Io = {
   out: (line) => console.log(line),
   err: (line) => console.error(line),
   interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  color: Boolean(process.stdout.isTTY && process.stderr.isTTY && process.stdout.hasColors()),
   progress: process.stdout.isTTY
     ? (line) => {
         process.stdout.cursorTo(0);

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
-import { parseArgs } from 'node:util';
+import { parseArgs, styleText } from 'node:util';
 import {
   antigravityAutoOff,
   antigravityAutoOn,
@@ -73,6 +73,8 @@ export interface Io {
   hostname?: () => string;
   /** True when stdin and stdout are a terminal, so it is safe to ask questions. */
   interactive?: boolean;
+  /** True when out and err both go to a terminal that shows colours. */
+  color?: boolean;
   /** Rewrites one status line in place; an empty line clears it. Only set for a terminal. */
   progress?: (line: string) => void;
   /** For `hub auto` and `hub sync --auto`: the node binary and the running hub script. */
@@ -245,42 +247,85 @@ const PROGRESS_STEP: Record<SyncProgress['step'], string> = {
   page: 'Updating project page',
 };
 
+type Style = Parameters<typeof styleText>[0];
+
+const MARK_STYLE: Record<Mark, Style> = { '✓': 'green', '!': 'yellow', '✗': 'red', '–': 'dim' };
+
+function paint(io: Io, style: Style, text: string): string {
+  return io.color ? styleText(style, text, { validateStream: false }) : text;
+}
+
+function marked(io: Io, mark: Mark, text: string): string {
+  return `${paint(io, MARK_STYLE[mark], mark)} ${text}`;
+}
+
+/** What a sync did: details indented, anything that needs a look marked, and the verdict last, next to the prompt. */
 function printReport(io: Io, report: SyncReport, dryRun: boolean): void {
-  const list = dryRun ? report.wouldUpload : report.uploaded;
-  const docs = list.filter((ref) => ref.session.startsWith('doc:')).length;
-  const what = docs === 0 ? plural(list.length, 'session') : `${plural(list.length - docs, 'session')} and ${plural(docs, 'document')}`;
-  io.out(`${dryRun ? 'Would upload' : 'Uploaded'} ${what}. Unchanged: ${report.unchanged}.`);
+  const note = (text: string): void => io.out(`  ${text}`);
+  const warn = (text: string): void => io.out(marked(io, '!', text));
+
   const perProject = new Map<string, number>();
-  for (const ref of list) perProject.set(ref.project, (perProject.get(ref.project) ?? 0) + 1);
-  for (const [project, n] of perProject) io.out(`  ${project}: ${n}`);
-  if (dryRun && report.wouldSummarize.length > 0) io.out(`Would summarize ${plural(report.wouldSummarize.length, 'session')}.`);
-  if (!dryRun && report.summarized.length > 0) io.out(`${report.summarized.length} ${report.summarized.length === 1 ? 'summary' : 'summaries'} written.`);
-  if (report.waiting.count > 0) io.out(`${plural(report.waiting.count, 'session')} waiting${report.waiting.reason ? `: ${report.waiting.reason}` : ''}`);
-  if (report.pages.left.length > 0) io.out(`${plural(report.pages.left.length, 'page')} left for the next sync`);
-  if (report.git.checked.length > 0) io.out(`Checked against git: ${plural(report.git.checked.length, 'project')}`);
+  for (const ref of dryRun ? report.wouldUpload : report.uploaded) perProject.set(ref.project, (perProject.get(ref.project) ?? 0) + 1);
+  if (perProject.size > 0) {
+    const width = Math.max(...[...perProject.keys()].map((k) => k.length));
+    const countWidth = String(Math.max(...perProject.values())).length;
+    note('By project:');
+    for (const [project, n] of [...perProject].sort(([, a], [, b]) => b - a)) {
+      note(`  ${project.padEnd(width)}  ${String(n).padStart(countWidth)}`);
+    }
+  }
+  if (dryRun && report.wouldSummarize.length > 0) note(`Would summarize ${plural(report.wouldSummarize.length, 'session')}`);
+  if (!dryRun && report.summarized.length > 0) note(`${report.summarized.length} ${report.summarized.length === 1 ? 'summary' : 'summaries'} written`);
+  if (report.git.checked.length > 0) note(`Checked against git: ${plural(report.git.checked.length, 'project')}`);
+  const gone = dryRun ? report.wouldDelete : report.deleted;
+  if (gone.length > 0) note(`${dryRun ? 'Would remove' : 'Removed'} ${plural(gone.length, 'document')} whose file is gone:`);
+  for (const ref of gone) note(`  ${ref.session}`);
+  const secrets = Object.entries(report.secrets);
+  if (secrets.length > 0) note(`Secrets stripped: ${secrets.map(([t, n]) => `${t} ${n}`).join(', ')}`);
+  for (const p of report.personal) note(`Personal data: ${p.type} x${p.count} in ${p.session}`);
+
+  for (const w of report.warnings) {
+    const found: [number, string][] = [[w.bad_lines, 'unreadable line'], [w.unknown_records, 'unknown record'], [w.dropped_blocks, 'dropped block']];
+    warn(`Warning: ${w.session}: ${found.filter(([n]) => n > 0).map(([n, word]) => plural(n, word)).join(', ')}`);
+  }
   // Most projects have no checkout here until a session or a sync from inside one records it, so that reason is not news.
   const notChecked = report.git.skipped.filter((s) => s.reason !== NO_CHECKOUT);
   if (notChecked.length > 0) {
-    io.out('Not checked against git:');
-    for (const s of notChecked) io.out(`  ${shortName(s.project)}: ${s.reason}`);
+    warn('Not checked against git:');
+    for (const s of notChecked) note(`  ${shortName(s.project)}: ${s.reason}`);
   }
-  const gone = dryRun ? report.wouldDelete : report.deleted;
-  if (gone.length > 0) io.out(`${dryRun ? 'Would remove' : 'Removed'} ${plural(gone.length, 'document')} whose file is gone:`);
-  for (const ref of gone) io.out(`  ${ref.session}`);
+  if (report.pages.left.length > 0) warn(`${plural(report.pages.left.length, 'page')} left for the next sync`);
+  if (report.waiting.count > 0) warn(`${plural(report.waiting.count, 'session')} waiting${report.waiting.reason ? `: ${report.waiting.reason}` : ''}`);
+  for (const e of report.errors) io.err(marked(io, '✗', `Error: ${e}`));
+  if (report.reportError) {
+    io.err(marked(io, '!', `Note: could not report this run to the server (${report.reportError}). The sync itself is unaffected.`));
+  }
 
-  const secrets = Object.entries(report.secrets);
-  if (secrets.length > 0) io.out(`Secrets stripped: ${secrets.map(([t, n]) => `${t} ${n}`).join(', ')}`);
-  for (const p of report.personal) io.out(`Personal data: ${p.type} x${p.count} in ${p.session}`);
-  for (const w of report.warnings) {
-    io.out(`Warning: ${w.session}: ${w.bad_lines} unreadable lines, ${w.unknown_records} unknown records, ${w.dropped_blocks} dropped blocks`);
-  }
-  for (const e of report.errors) io.err(`Error: ${e}`);
-  if (report.reportError) io.err(`Note: could not report this run to the server (${report.reportError}). The sync itself is unaffected.`);
-  if (dryRun) return;
+  printVerdict(io, report, dryRun);
+}
+
+function printVerdict(io: Io, report: SyncReport, dryRun: boolean): void {
+  const list = dryRun ? report.wouldUpload : report.uploaded;
+  const docs = list.filter((ref) => ref.session.startsWith('doc:')).length;
+  const sessions = list.length - docs;
+  const what = [sessions > 0 && plural(sessions, 'session'), docs > 0 && plural(docs, 'document')].filter(Boolean).join(' and ');
+  const tracked = loadConfig(io.hubDir).tracked.length;
+  const totals = `${report.unchanged} unchanged, ${plural(tracked, 'project')} tracked`;
+  const line = (text: string, after: string): string => `${paint(io, 'bold', text)} ${paint(io, 'dim', after)}`;
+
   if (report.errors.length > 0) {
-    io.err(`Sync finished with ${report.errors.length} error(s).`);
+    const text = `${dryRun ? 'Dry run' : 'Sync'} finished with ${plural(report.errors.length, 'error')}`;
+    io.err(marked(io, '✗', line(text, `(${list.length} ${dryRun ? 'to upload' : 'uploaded'}, ${totals})`)));
+  } else if (dryRun) {
+    io.out(line(`Would upload ${what || 'nothing'}`, `(${totals})`));
+  } else if (list.length > 0) {
+    io.out(marked(io, '✓', line(`Uploaded ${what}`, `(${totals})`)));
+  } else if (report.waiting.count > 0) {
+    io.out(marked(io, '!', line(`Nothing uploaded yet, ${plural(report.waiting.count, 'session')} waiting`, `(${totals})`)));
+  } else if (tracked === 0 && report.unchanged === 0) {
+    io.out(marked(io, '!', line('Nothing uploaded: no projects tracked yet.', 'Choose one with: hub track <project>')));
   } else {
-    io.out(`Up to date: ${report.uploaded.length} uploaded, ${report.unchanged} unchanged, ${loadConfig(io.hubDir).tracked.length} tracked project(s).`);
+    io.out(marked(io, '✓', line('Up to date, nothing new to upload', `(${totals})`)));
   }
 }
 
@@ -576,7 +621,7 @@ async function offerNewProjects(io: Io): Promise<void> {
   if (!io.interactive) {
     const names = fresh.slice(0, 5).map((r) => shortName(r.key));
     const more = fresh.length > 5 ? `, and ${fresh.length - 5} more` : '';
-    io.out(`${fresh.length} new project(s) not uploaded: ${names.join(', ')}${more}. Run hub sync in a terminal to choose.`);
+    io.out(`${plural(fresh.length, 'new project')} not uploaded: ${names.join(', ')}${more}. Run hub sync in a terminal to choose.`);
     return;
   }
   const added: string[] = [];
@@ -1054,11 +1099,12 @@ async function doctorCase(io: Io): Promise<number> {
   if (waiting) add('!', 'Waiting summaries', `${plural(waiting.count, 'session')}${waiting.reason ? `: ${waiting.reason}` : ''}`);
 
   const width = Math.max(...rows.map(([, label]) => label.length)) + 2;
-  for (const [mark, label, text] of rows) io.out(`${mark} ${label.padEnd(width)}${text}`);
+  for (const [mark, label, text] of rows) io.out(marked(io, mark, `${label.padEnd(width)}${text}`));
   const fails = rows.filter(([m]) => m === '✗').length;
   const warns = rows.filter(([m]) => m === '!').length;
   io.out('');
-  io.out(fails > 0 ? `${fails} problem(s) to fix${warns > 0 ? `, ${warns} thing(s) to look at` : ''}.` : warns > 0 ? `${warns} thing(s) to look at.` : 'All good.');
+  const counts = [fails > 0 && `${plural(fails, 'problem')} to fix`, warns > 0 && `${plural(warns, 'thing')} to look at`].filter(Boolean);
+  io.out(paint(io, 'bold', counts.length > 0 ? `${counts.join(', ')}.` : 'All good.'));
   return fails > 0 ? 1 : 0;
 }
 

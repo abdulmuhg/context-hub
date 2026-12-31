@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { newProjects, run, runSummaries, type Io } from '../src/cli.js';
 import { ANTIGRAVITY_SKILLS, SLASH_COMMANDS } from '../src/commands.js';
@@ -622,7 +623,7 @@ describe('hub sync: new projects', () => {
   it('never asks outside a terminal, says so, and uploads nothing from it', async () => {
     expect(await run(['sync'], io)).toBe(0);
     expect(asked).toEqual([]);
-    expect(out).toContain('1 new project(s) not uploaded: alpha. Run hub sync in a terminal to choose.');
+    expect(out).toContain('1 new project not uploaded: alpha. Run hub sync in a terminal to choose.');
     expect(putCount()).toBe(0);
     expect(loadConfig(io.hubDir).declined).toEqual([]);
   });
@@ -644,7 +645,7 @@ describe('hub sync: new projects', () => {
     expect(await run(['sync'], io)).toBe(0);
     expect(out.slice(0, 2)).toEqual(['Will upload: alpha.', 'Syncing 1 tracked project…']);
     expect(shown).toEqual(['Reading 1/1  alpha', 'Summarizing 1/1  alpha', '']);
-    expect(out.at(-1)).toMatch(/^Up to date: 1 uploaded/);
+    expect(out.at(-1)).toMatch(/^✓ Uploaded 1 session/);
   });
 
   it('names a declined project and how to add it later', async () => {
@@ -687,10 +688,52 @@ describe('hub sync: summary and usage', () => {
     await run(['track', 'alpha'], io);
     out = [];
     expect(await run(['sync'], io)).toBe(0);
-    expect(out.at(-1)).toBe('Up to date: 1 uploaded, 0 unchanged, 1 tracked project(s).');
+    expect(out.at(-1)).toBe('✓ Uploaded 1 session (0 unchanged, 1 project tracked)');
     out = [];
     await run(['sync'], io);
-    expect(out.at(-1)).toBe('Up to date: 0 uploaded, 1 unchanged, 1 tracked project(s).');
+    expect(out.at(-1)).toBe('✓ Up to date, nothing new to upload (1 unchanged, 1 project tracked)');
+  });
+
+  it('does not call a sync that tracks nothing up to date', async () => {
+    await run(['init', '--url', 'https://hub.example.com', '--token', 'tok'], io);
+    out = [];
+    expect(await run(['sync'], io)).toBe(0);
+    expect(out.at(-1)).toBe('! Nothing uploaded: no projects tracked yet. Choose one with: hub track <project>');
+  });
+
+  it('lines up the uploads of each project, the busiest first', async () => {
+    for (const id of ['22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333']) {
+      writeJsonl(join(io.home, '.claude', 'projects', 'p', `${id}.jsonl`), [
+        { type: 'user', sessionId: id, cwd: '/work/longer-name', timestamp: '2026-10-02T10:00:00.000Z', message: { role: 'user', content: 'hi' } },
+      ]);
+    }
+    io.git = (cwd, args) => (args[0] === 'remote' ? `git@github.com:me/${cwd.split('/').pop()}.git` : cwd);
+    saveConfig(io.hubDir, { ...loadConfig(io.hubDir), tracked: [KEY, 'github.com/me/longer-name'] });
+    expect(await run(['sync', '--dry-run'], io)).toBe(0);
+    const at = out.indexOf('  By project:');
+    expect(out.slice(at, at + 3)).toEqual(['  By project:', '    github.com/me/longer-name  2', '    github.com/me/alpha        1']);
+    expect(out.at(-1)).toBe('Would upload 3 sessions (0 unchanged, 2 projects tracked)');
+  });
+
+  it('names only what a warning found', async () => {
+    writeFileSync(join(io.home, '.claude', 'projects', 'p', `${S1}.jsonl`), 'not json\n', { flag: 'a' });
+    await run(['track', 'alpha'], io);
+    await run(['sync', '--dry-run'], io);
+    expect(out).toContain(`! Warning: claude-code:${S1}: 1 unreadable line`);
+  });
+
+  it('colours the report only when asked to, without changing its words', async () => {
+    await run(['init', '--url', 'https://hub.example.com', '--token', 'tok'], io);
+    await run(['track', 'alpha'], io);
+    await run(['sync'], io);
+    out = [];
+    await run(['sync'], io);
+    const plain = out;
+    out = [];
+    io.color = true;
+    await run(['sync'], io);
+    expect(out).not.toEqual(plain);
+    expect(out.map((l) => stripVTControlCharacters(l))).toEqual(plain);
   });
 
   it('ends a failed sync with the error count', async () => {
@@ -699,8 +742,8 @@ describe('hub sync: summary and usage', () => {
     io.fetchImpl = async () => new Response('no', { status: 401 });
     err = [];
     expect(await run(['sync'], io)).toBe(1);
-    expect(err.some((l) => l.startsWith('Error: '))).toBe(true);
-    expect(err.at(-1)).toBe('Sync finished with 1 error(s).');
+    expect(err.some((l) => l.startsWith('✗ Error: '))).toBe(true);
+    expect(err.at(-1)).toBe('✗ Sync finished with 1 error (0 uploaded, 0 unchanged, 1 project tracked)');
   });
 
   it('lists login, sync and auto before Advanced, and every other command after', async () => {
@@ -1051,7 +1094,7 @@ describe('hub sync: summaries', () => {
 
   it('prints how many summaries were written', async () => {
     expect(await run(['sync'], io)).toBe(0);
-    expect(out.join('\n')).toMatch(/1 summary written\./);
+    expect(out.join('\n')).toMatch(/1 summary written/);
   });
 
   it('sync --all passes all to runSync', async () => {
@@ -1071,7 +1114,7 @@ describe('hub sync: summaries', () => {
     io.llm = fail;
     expect(await run(['sync'], io)).toBe(0);
     expect(out.join('\n')).toMatch(/1 session waiting: Claude usage limit reached \(resets \d\d:\d\d\)/);
-    expect(out.join('\n')).toMatch(/Uploaded 0 sessions/);
+    expect(out.at(-1)).toBe('! Nothing uploaded yet, 1 session waiting (0 unchanged, 1 project tracked)');
   });
 
   it('says to install Claude Code when it is missing', async () => {
