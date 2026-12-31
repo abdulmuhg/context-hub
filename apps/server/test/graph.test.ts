@@ -15,11 +15,11 @@ const key = (name: string): string => `github.com/me/${name}`;
 
 let db: Db;
 /** Two sessions in a project, which is what makes a tool count for it. */
-function uses(project: string, tools: string, decision = ''): void {
+function uses(project: string, tools: string, decision = '', synced = NOW, active = '2026-10-01T11:00:00.000Z'): void {
   for (const n of [1, 2]) {
     const id = `${project}-${n}`;
-    const session = makeSession({ source_session_id: id, project_key: key(project), title: `Session ${id}` });
-    upsertSession(db, session, NOW);
+    const session = makeSession({ source_session_id: id, project_key: key(project), title: `Session ${id}`, last_activity_at: active });
+    upsertSession(db, session, synced);
     const { id: sessionRowId } = db.prepare('SELECT id FROM sessions WHERE source_session_id = ?').get(id) as { id: number };
     const decisions = decision === '' || n === 2 ? [] : [{ what: decision, why: 'it is simpler', seq: 0 }];
     const body = { goal: tools, done: [], decisions, open_items: [], key_refs: [] };
@@ -126,8 +126,8 @@ describe('the graph page', () => {
   let url: string;
   let close: () => Promise<void>;
   let cookie: string;
-  async function start(explore = true): Promise<void> {
-    const web: WebConfig = { imageTag: null, startedAt: NOW, digestsOn: false, backupStatusPath: null, secureCookies: false, publicOrigin: null, dailyBudgetUsd: null, landing: false, explore };
+  async function start(explore = true, homeGraph = false): Promise<void> {
+    const web: WebConfig = { imageTag: null, startedAt: NOW, digestsOn: false, backupStatusPath: null, secureCookies: false, publicOrigin: null, dailyBudgetUsd: null, landing: false, explore, homeGraph };
     const s = await startServer({ db, now: () => new Date(NOW), web });
     url = s.url;
     close = s.close;
@@ -204,5 +204,89 @@ describe('the graph page', () => {
     await page('/graph');
     db.prepare('DELETE FROM session_tags').run();
     expect(await page('/graph')).toContain('No two projects share a tag yet.');
+  });
+
+  describe('on the home page', () => {
+    const EARLIER = '2026-10-11T09:00:00.000Z';
+    /** The dots drawn as belonging to the last sync, by name. */
+    const lit = (html: string): string[] => [...html.matchAll(/<a class="node [^"]*\bon\b[^"]*"[\s\S]*?<text[^>]*>([^<]+)</g)].map((m) => m[1]!).sort();
+    const lastSynced = (html: string): string | undefined => /Last synced: <a href="[^"]+">([^<]+)</.exec(html)?.[1];
+
+    beforeEach(async () => {
+      await close();
+      db = openDb(':memory:');
+      await start(true, true);
+    });
+
+    it('lights the last synced project and its tags, and leads to it on the full graph', async () => {
+      uses('alpha', 'Redis and Docker', '', EARLIER);
+      uses('beta', 'Redis');
+      uses('gamma', 'Docker', '', EARLIER);
+      const html = await page('/');
+      expect(lastSynced(html)).toBe('beta');
+      expect(lit(html)).toEqual(['Redis', 'beta']);
+      expect(html.match(/<a class="node /g)).toHaveLength(5);
+      expect(html.match(/<line class="on"/g)).toHaveLength(1);
+      expect(html).toContain('beta: 2 sessions, last synced');
+      expect(html).toContain(`href="/graph#${encodeURIComponent(`p:${key('beta')}`)}"`);
+      expect(html.indexOf('data-graph="home"')).toBeLessThan(html.indexOf('<h2>Projects</h2>'));
+      expect(html).not.toContain(' style="');
+    });
+
+    it('takes the project last worked on when one sync brought several', async () => {
+      uses('alpha', 'Redis', '', '2026-10-11T11:58:00.000Z', '2026-10-10T08:00:00.000Z');
+      uses('beta', 'Redis', '', NOW, '2026-10-02T08:00:00.000Z');
+      uses('gamma', 'Redis', '', EARLIER, '2026-10-11T08:00:00.000Z');
+      expect(lastSynced(await page('/'))).toBe('alpha');
+    });
+
+    it('takes no scratch folder or document for the last sync, and an older name as its project', async () => {
+      uses('alpha', 'Redis', '', '2026-10-11T08:00:00.000Z');
+      uses('beta', 'Redis', '', EARLIER);
+      uses('scratch-1', 'Redis');
+      upsertSession(db, makeSession({ source: 'doc', source_session_id: 'notes.md', project_key: key('alpha') }), NOW);
+      expect(lastSynced(await page('/'))).toBe('beta');
+      mergeProject(db, key('beta'), key('alpha'), NOW);
+      expect(lastSynced(await page('/'))).toBe('alpha');
+    });
+
+    it('draws the rest when the last synced project links to nothing', async () => {
+      uses('alpha', 'Redis', '', EARLIER);
+      uses('beta', 'Redis', '', EARLIER);
+      uses('delta', 'Kotlin');
+      const html = await page('/');
+      expect(lastSynced(html)).toBe('delta');
+      expect(html).toContain('nothing is highlighted');
+      expect(html.match(/<a class="node /g)).toHaveLength(3);
+      expect(lit(html)).toEqual([]);
+      expect(html).not.toContain('class="picking"');
+    });
+
+    it('says why there is no drawing yet', async () => {
+      expect(await page('/')).toContain('show here after the first sync');
+      uses('alpha', 'Redis');
+      const html = await page('/');
+      expect(html).toContain('No two projects share a tag yet.');
+      expect(html).not.toContain('data-graph');
+    });
+
+    it('opens without the graph when it can’t be drawn', async () => {
+      uses('alpha', 'Redis');
+      db.exec('DROP VIEW shown_tags');
+      const html = await page('/');
+      expect(html).toContain('can&#39;t be drawn right now');
+      expect(html).toContain(`href="/projects/${encodeURIComponent(key('alpha'))}"`);
+    });
+
+    it('stays a link in the Projects card with HOME_GRAPH off', async () => {
+      uses('alpha', 'Redis');
+      uses('beta', 'Redis');
+      expect(await page('/')).not.toContain('<a href="/graph">Graph</a>');
+      await close();
+      await start();
+      const html = await page('/');
+      expect(html).toContain('<a href="/graph">Graph</a>');
+      expect(html).not.toContain('data-graph');
+    });
   });
 });

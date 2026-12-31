@@ -4,6 +4,7 @@ import { listMergedProjects, projectFamily, type MergedProject } from '../projec
 import { familyState } from '../project-view.js';
 import { isScratch } from '../store.js';
 import { SEARCH_BAR } from './explore.js';
+import { homeGraph } from './graph.js';
 import { computeHealth } from './health.js';
 import { escapeHtml, pageShell } from './html.js';
 import { projectHref } from './links.js';
@@ -27,7 +28,7 @@ function looseEnds(db: Db, p: MergedProject): string[] {
 
 const items = (list: string[]): string => renderMarkdown(list.map((i) => `- ${i}`).join('\n'));
 
-/** Where the hub opens: the search box, the projects by newest activity, and what they have left open. */
+/** Where the hub opens: the search box, the graph (HOME_GRAPH), the projects by newest activity, and what they have left open. */
 export function homePage(db: Db, cfg: WebConfig, now: string, csrf: string): string {
   const projects = listMergedProjects(db).filter((p) => !isScratch(p.key));
   const recent = projects
@@ -60,7 +61,8 @@ export function homePage(db: Db, cfg: WebConfig, now: string, csrf: string): str
     body:
       `<h1 class="sr">Home</h1><div class="home-search">${SEARCH_BAR.replace('<input ', '<input autofocus ')}</div>` +
       (problems === 0 ? '' : `<p class="home-alert"><a href="/sync#notifications">${plural(problems, 'problem')} with syncing or summaries</a></p>`) +
-      `<div class="home"><section class="card"><div class="feed-head"><h2>Projects</h2><a href="/graph">Graph</a><a href="/tags">Tags</a></div>` +
+      (cfg.homeGraph === true ? homeGraph(db) : '') +
+      `<div class="home"><section class="card"><div class="feed-head"><h2>Projects</h2>${cfg.homeGraph === true ? '' : '<a href="/graph">Graph</a>'}<a href="/tags">Tags</a></div>` +
       (recent === '' ? `<p class="muted">No projects yet.</p>` : `<ul class="hits">${recent}</ul>`) +
       `<p class="footnote card-foot"><a href="/projects">All projects</a></p></section>` +
       `<section class="card"><h2>Loose ends</h2>` +

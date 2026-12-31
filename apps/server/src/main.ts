@@ -44,6 +44,7 @@ const web: WebConfig = {
   dailyBudgetUsd,
   landing: parseSwitch('LANDING', process.env.LANDING),
   explore: parseSwitch('EXPLORE', process.env.EXPLORE),
+  homeGraph: parseSwitch('HOME_GRAPH', process.env.HOME_GRAPH, true),
   ...(privacyContact ? { privacyContact } : {}),
   ...(posthogOn ? { pageview } : {}),
 };

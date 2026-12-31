@@ -484,6 +484,29 @@ h1.wrap { overflow-wrap: anywhere; }
 .ticks li { break-inside: avoid; overflow-wrap: anywhere; }
 .ticks label { display: block; padding: 4px 0; font-weight: 400; }
 
+/* The home page's graph: names stay readable where the rest is dimmed, since every dot is still a link. */
+.home-graph { padding-bottom: 12px; }
+.home-graph .button { display: inline-flex; align-items: center; text-decoration: none; }
+.home-synced { margin: 0 0 8px; }
+.home-synced a { font-weight: 600; }
+.home-graph .graph { margin: 12px -20px 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+.home-graph .graph svg { width: 100%; height: clamp(280px, 44vh, 440px); }
+.home-graph .live { overflow: hidden; }
+.home-graph .live svg { touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; }
+.home-graph .live svg.moving { cursor: grabbing; }
+.home-graph .graph svg.picking .node:not(.on) { opacity: 1; }
+.home-graph .graph svg.picking .node:not(.on) circle { opacity: 0.4; }
+.home-graph .graph svg.picking .node:not(.on) text { fill: var(--muted); }
+.home-graph .graph svg.picking .node.on text { fill: var(--ink); font-weight: 600; }
+.home-graph .graph svg.picking line:not(.on) { opacity: 0.7; }
+.home-graph .graph svg.picking .node.picked circle { stroke: var(--ink); stroke-width: 2.5; }
+.graph-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 0; }
+.graph-foot .dot { vertical-align: -2px; }
+.graph-foot .dot.topic { margin-left: 12px; }
+html.js .graph-foot .zoom { display: inline-flex; gap: 6px; }
+.skip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip:focus { position: static; display: inline-block; width: auto; height: auto; clip: auto; margin: 12px 0 0; }
+
 /* The graph. Without a script it is a plain drawing whose dots are links; the script adds moving,
    zooming and picking on the full map. */
 .graph { overflow: auto; }
@@ -497,6 +520,7 @@ h1.wrap { overflow-wrap: anywhere; }
 .graph .focus text { font-weight: 700; }
 .graph .node:focus-visible circle { stroke: var(--ink); stroke-width: 3; }
 .graph .node, .graph line { transition: opacity 120ms; }
+@media (prefers-reduced-motion: reduce) { .graph .node, .graph line { transition: none; } }
 .graph svg.picking .node:not(.on), .graph svg.picking line:not(.on) { opacity: 0.16; }
 .graph svg.picking line.on { stroke: var(--muted); stroke-width: 1.8; }
 .graph svg.picking .node.picked text { font-weight: 700; }
@@ -949,11 +973,13 @@ const JS = `(function () {
   }
 
   // A graph: pointing at a dot, or at a result that belongs to one, shows what it links to. On the
-  // full map a dot can also be picked and moved, and the drawing dragged and zoomed.
+  // full map a dot can also be picked and moved, and the drawing dragged and zoomed. On the home
+  // page it moves and zooms too, but a dot stays a link, scrolling scrolls the page, and what the
+  // server lit stays lit.
   function graph(box) {
     var svg = box.querySelector('svg');
     if (!svg) return;
-    var map = box.getAttribute('data-graph') === 'map';
+    var map = box.getAttribute('data-graph') === 'map', home = box.getAttribute('data-graph') === 'home';
     var dots = [].slice.call(svg.querySelectorAll('.node')).map(function (el) {
       var at = el.getAttribute('transform').match(/-?[0-9.]+/g);
       return { el: el, id: el.getAttribute('data-id'), x: +at[0], y: +at[1], lines: [], near: [] };
@@ -963,10 +989,10 @@ const JS = `(function () {
       var line = { el: el, a: a, b: b };
       a.lines.push(line); b.lines.push(line); a.near.push(b); b.near.push(a);
     });
-    var picked = null;
+    var picked = home ? dotOf(svg.querySelector('.focus')) : null;
     function byId(id) { return dots.filter(function (d) { return d.id === id; })[0] || null; }
     function dotOf(target) {
-      var el = target.closest && target.closest('.node');
+      var el = target && target.closest && target.closest('.node');
       return el ? dots.filter(function (d) { return d.el === el; })[0] : null;
     }
     // Lights up these dots with their neighbours, or everything when there are none.
@@ -985,7 +1011,7 @@ const JS = `(function () {
       d.el.addEventListener('focus', function () { light([d]); });
       d.el.addEventListener('blur', rest);
     });
-    if (!map) {
+    if (!map && !home) {
       [].forEach.call(document.querySelectorAll('[data-node]'), function (item) {
         var d = byId(item.getAttribute('data-node'));
         if (!d) return;
@@ -1036,10 +1062,19 @@ const JS = `(function () {
       });
     }
     // Names are unreadable with everything in view on a phone, so that starts closer, on the most linked dot.
+    // The home page starts on what is lit instead.
     if (fitScale() < 0.7) {
-      var hub = dots.reduce(function (a, b) { return b.near.length > a.near.length ? b : a; });
+      var hub = picked || dots.reduce(function (a, b) { return b.near.length > a.near.length ? b : a; });
       show(0.85, hub.x, hub.y);
     } else fit();
+    // A dot reached with Tab may be out of view.
+    dots.forEach(function (d) {
+      d.el.addEventListener('focus', function () {
+        if (!d.el.matches(':focus-visible')) return;
+        var s = size();
+        if (Math.abs(d.x - view.cx) * view.scale > s.w / 2 - 20 || Math.abs(d.y - view.cy) * view.scale > s.h / 2 - 20) show(view.scale, d.x, d.y);
+      });
+    });
     window.addEventListener('resize', function () { show(view.scale, view.cx, view.cy); });
 
     var down = {}, count = 0, held = null, moved = false, start = null, apart = 0;
@@ -1084,16 +1119,17 @@ const JS = `(function () {
     svg.addEventListener('lostpointercapture', up);
     svg.addEventListener('click', function (event) {
       if (moved && event.detail !== 0) { moved = false; event.preventDefault(); return; }
-      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (home || event.ctrlKey || event.metaKey || event.shiftKey) return;
       var d = dotOf(event.target);
       if (d) event.preventDefault();
       pick(d);
     });
     svg.addEventListener('wheel', function (event) {
+      if (home && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       zoom(Math.exp(-Math.max(-60, Math.min(60, event.deltaY * (event.deltaMode ? 20 : 1))) * 0.005), event.clientX, event.clientY);
     }, { passive: false });
-    document.addEventListener('keydown', function (event) { if (event.key === 'Escape') pick(null); });
+    if (map) document.addEventListener('keydown', function (event) { if (event.key === 'Escape') pick(null); });
     [].forEach.call(document.querySelectorAll('[data-zoom]'), function (button) {
       button.addEventListener('click', function () {
         var how = button.getAttribute('data-zoom'), s = size();
