@@ -44,3 +44,40 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('`**x** [a](https://e.test)`')).toBe('<p><code>**x** [a](https://e.test)</code></p>');
   });
 });
+
+describe('renderMarkdown for documents', () => {
+  const doc = (md: string): string => renderMarkdown(md, { document: true });
+
+  it('keeps fenced code as written, with nothing formatted inside', () => {
+    expect(doc('Run:\n\n```bash\necho **hi**\n# not a heading\n\n<b>\n```\nafter')).toBe(
+      '<p>Run:</p>\n<pre><code>echo **hi**\n# not a heading\n\n&lt;b&gt;</code></pre>\n<p>after</p>',
+    );
+  });
+
+  it('closes an unfinished fence at the end', () => {
+    expect(doc('```\na')).toBe('<pre><code>a</code></pre>');
+  });
+
+  it('renders a table, with an escaped pipe inside a cell', () => {
+    expect(doc('| A | B |\n|---|:-:|\n| **x** | y \\| z |\n\nend')).toBe(
+      '<div class="table-wrap"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><strong>x</strong></td><td>y | z</td></tr></tbody></table></div>\n<p>end</p>',
+    );
+  });
+
+  it('renders numbered lists and joins a wrapped item', () => {
+    expect(doc('1. one\n   more\n2. two\n- three')).toBe('<ol><li>one more</li><li>two</li></ol>\n<ul><li>three</li></ul>');
+  });
+
+  it('lowers headings one level, under the page title', () => {
+    expect(doc('# One\n#### Four')).toBe('<h2>One</h2>\n<h5>Four</h5>');
+  });
+
+  it('escapes HTML in tables and code', () => {
+    const html = doc('| <img src=x onerror=alert(1)> |\n|---|\n| <script>x</script> |\n\n```\n</code><script>y</script>\n```');
+    expect(html).not.toMatch(/<(img|script)/);
+  });
+
+  it('leaves the briefing form of the text as it was', () => {
+    expect(renderMarkdown('1. one\n| a |\n|---|')).toBe('<p>1. one | a | |---|</p>');
+  });
+});

@@ -1,5 +1,11 @@
 # context-hub
 
+[![CI](https://github.com/abdulmuhg/context-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulmuhg/context-hub/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![TypeScript](https://img.shields.io/badge/TypeScript-SQLite-3178C6?logo=typescript&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-server-6E56CF)
+![Self-hosted](https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&logoColor=white)
+
 Your AI assistants forget. Your hub does not.
 
 One private briefing per project, written from your Claude Code, Codex and
@@ -63,7 +69,7 @@ Live at https://hub.abdulmughnialfikri.com, used by its owner. Every push to
 
 | Built | Planned or parked |
 |---|---|
-| Collector for Claude Code, Codex and Antigravity; secret stripping and a personal-data filter | Importer for claude.ai export files (waits on a real export) |
+| Collector for Claude Code, Codex and Antigravity; Gemini chats from a Google export (`hub import gemini`); secret stripping and a personal-data filter | Importer for claude.ai export files (waits on a real export) |
 | Summaries and per-project briefings written on your computer by Claude Code (the hub's key as a fallback), with a review step that drops settled items | ChatGPT and Gemini sign-in |
 | MCP lookups for Claude Code and other tools | A hub for more than one person |
 | Sign-in for claude.ai, desktop and mobile; `save_note` | |

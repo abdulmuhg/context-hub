@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDb, type Db } from '../src/db.js';
 import { createConnectCode } from '../src/oauth/store.js';
 import { CSP } from '../src/web/html.js';
-import { parseLanding, type WebConfig } from '../src/web/routes.js';
+import { parseSwitch, type WebConfig } from '../src/web/routes.js';
 import { countWaitlist, listWaitlist, WAITLIST_MAX } from '../src/waitlist.js';
 import { startServer } from './helpers.js';
 
@@ -102,12 +102,12 @@ describe('the landing page', () => {
     expect(off).toContain('hub connect');
   });
 
-  it('parseLanding accepts on and off and refuses anything else', () => {
-    expect(parseLanding(undefined)).toBe(false);
-    expect(parseLanding('')).toBe(false);
-    expect(parseLanding('off')).toBe(false);
-    expect(parseLanding('on')).toBe(true);
-    expect(() => parseLanding('yes')).toThrow(/LANDING must be on or off/);
+  it('an on/off setting accepts on and off and refuses anything else', () => {
+    expect(parseSwitch('LANDING', undefined)).toBe(false);
+    expect(parseSwitch('LANDING', '')).toBe(false);
+    expect(parseSwitch('LANDING', 'off')).toBe(false);
+    expect(parseSwitch('LANDING', 'on')).toBe(true);
+    expect(() => parseSwitch('LANDING', 'yes')).toThrow(/LANDING must be on or off/);
   });
 });
 
@@ -240,6 +240,19 @@ describe('the waitlist form', () => {
     expect(html).toContain('<meta name="robots" content="noindex">');
   });
 
+  it('thanks a bot that fills the hidden field and keeps nothing', async () => {
+    const res = await post(wUrl, 'email=bot%40example.com&website=http%3A%2F%2Fspam.example');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('You are on the list');
+    expect(countWaitlist(wDb)).toBe(0);
+  });
+
+  it('has a hidden field that people do not fill', async () => {
+    const html = await (await fetch(`${wUrl}/`)).text();
+    expect(html).toContain('name="website"');
+    expect(html).toContain('class="waitlist-trap" aria-hidden="true"');
+  });
+
   it('refuses a post from another origin', async () => {
     expect((await post(originUrl, 'email=ada%40example.com', { origin: 'https://evil.example' })).status).toBe(403);
   });
@@ -264,5 +277,60 @@ describe('the waitlist form', () => {
     expect(res.status).toBe(503);
     expect(await res.text()).toContain('The waitlist is full right now.');
     expect(countWaitlist(wDb)).toBe(WAITLIST_MAX);
+  });
+});
+
+describe('the privacy page', () => {
+  it('explains the waitlist, cookies and outside requests, and is linked from the landing page', async () => {
+    const res = await fetch(`${url}/privacy`, { redirect: 'manual' });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('<h1>Privacy</h1>');
+    expect(html).toContain('email address and the time you joined');
+    expect(html).toContain('Visitors get no cookies');
+    expect(html).toContain('does not send page views');
+    expect(html).toContain('Ask the owner of this hub');
+    expect(html).not.toMatch(/<script(?![^>]*\ssrc=)/);
+    const landing = await (await fetch(`${url}/`, { redirect: 'manual' })).text();
+    expect(landing).toContain('href="/privacy"');
+  });
+
+  it('gives the configured contact address and says when page views go to PostHog', async () => {
+    const s = await startServer({
+      db: openDb(':memory:'),
+      now: () => NOW,
+      web: { ...config(true), privacyContact: 'owner@example.com', pageview: () => {} },
+    });
+    closers.push(s.close);
+    const html = await (await fetch(`${s.url}/privacy`)).text();
+    expect(html).toContain('href="mailto:owner@example.com"');
+    expect(html).toContain('PostHog');
+  });
+
+  it('does not exist while the landing page is off', async () => {
+    const res = await fetch(`${offUrl}/privacy`, { redirect: 'manual' });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('an address the hub does not have', () => {
+  const html = { Accept: 'text/html,application/xhtml+xml' };
+
+  it('shows a browser a page with a way home', async () => {
+    const res = await fetch(`${url}/no-such-page`, { headers: html });
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    const body = await res.text();
+    expect(body).toContain('Page not found');
+    expect(body).toContain('href="/"');
+  });
+
+  it('keeps JSON for tools and for API paths', async () => {
+    const plain = await fetch(`${url}/no-such-page`);
+    expect(plain.status).toBe(404);
+    expect(await plain.json()).toEqual({ error: 'Not found' });
+    const api = await fetch(`${url}/api/no-such-thing`, { headers: html });
+    expect(api.status).toBe(404);
+    expect(api.headers.get('content-type')).toContain('application/json');
   });
 });

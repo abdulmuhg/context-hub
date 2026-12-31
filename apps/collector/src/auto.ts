@@ -245,6 +245,41 @@ export function antigravityAutoStatus(hooksPath: string, logPath: string): { on:
   return { on, lastLine: readLines(logPath).at(-1) ?? null };
 }
 
+/** Adds one line to a log that keeps the last LOG_KEEP. */
+function appendLog(path: string, line: string): void {
+  writeFileSync(path, [...readLines(path), line.replace(/\r?\n/g, ' ')].slice(-LOG_KEEP).join('\n') + '\n');
+}
+
+const docsLog = (hubDir: string): string => join(hubDir, 'docs-auto.log');
+
+/** What the last run of the notes timer did, for `hub docs auto status`. */
+export function lastDocsRun(hubDir: string): string | null {
+  return readLines(docsLog(hubDir)).at(-1) ?? null;
+}
+
+/**
+ * One run of the timer behind `hub docs auto on`: uploads the changed notes and logs one line. A run that finds
+ * another sync at work leaves the notes to the next one.
+ */
+export async function runDocsTimer(opts: SyncOptions): Promise<void> {
+  const now = opts.now ?? (() => new Date());
+  mkdirSync(opts.hubDir, { recursive: true });
+  const log = (line: string): void => appendLog(docsLog(opts.hubDir), `${now().toISOString()} ${line}`);
+  const held = takeLock(join(opts.hubDir, LOCK_FILE), now());
+  if (!held) return log('skipped, another sync was running');
+  const stopHeartbeat = startLockHeartbeat(held, now);
+  try {
+    const r = await runSync({ ...opts, docsOnly: true, trigger: 'auto' });
+    const counts = `${r.uploaded.length} uploaded, ${r.unchanged} unchanged, ${r.deleted.length} removed`;
+    log(r.errors.length === 0 ? `ok ${counts}` : `error ${counts}, ${r.errors.length} errors: ${r.errors[0]}`);
+  } catch (e) {
+    log(`error ${(e as Error).message}`);
+  } finally {
+    stopHeartbeat();
+    releaseLock(held);
+  }
+}
+
 const MAX_PASSES = 3;
 
 /**
@@ -288,7 +323,7 @@ export async function runAutoChild(
         } catch (e) {
           line = `${now().toISOString()} error 0 uploaded, 0 unchanged, 0 summarized, 0 waiting, 1 errors: ${(e as Error).message}`;
         }
-        writeFileSync(logPath, [...readLines(logPath), line.replace(/\r?\n/g, ' ')].slice(-LOG_KEEP).join('\n') + '\n');
+        appendLog(logPath, line);
         passes++;
         onPassEnd?.(passes);
         if (passes < MAX_PASSES && existsSync(rerunPath)) continue;

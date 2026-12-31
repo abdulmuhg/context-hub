@@ -2,6 +2,7 @@ import type { HashedSession, Message, UploadDigest } from '@context-hub/core';
 import type { Db } from './db.js';
 import { digestCounts, getDigest, getProjectState, markDigestPending, markStateDirty, saveComputerOutcome, type DigestRow, type DigestStatus } from './digest-store.js';
 import { deleteSearchRows, searchRowWriter } from './search-rows.js';
+import { forgetTags } from './tags.js';
 
 export function publicId(source: string, id: string): string {
   return `${source}:${id}`;
@@ -14,9 +15,13 @@ export function splitPublicId(value: string): { source: string; id: string } | n
 }
 
 export function projectName(key: string): string {
-  if (key.startsWith('local:')) return key.slice('local:'.length);
+  const named = /^(?:local|notes):(.+)$/s.exec(key);
+  if (named) return named[1]!;
   return key.split('/').pop() || key;
 }
+
+/** Folders a tool made for a one-off chat, not a project anyone named. */
+export const isScratch = (key: string): boolean => projectName(key).startsWith('scratch-');
 
 function removeContent(db: Db, sessionRowId: number): void {
   db.prepare('DELETE FROM messages WHERE session_id = ?').run(sessionRowId);
@@ -89,6 +94,7 @@ export function upsertSession(db: Db, s: HashedSession, now: string): { changed:
 }
 
 function removeSessions(db: Db, rowIds: number[]): number {
+  forgetTags(db, rowIds);
   for (const id of rowIds) {
     const row = db.prepare('SELECT project_id, source FROM sessions WHERE id = ?').get(id) as { project_id: number; source: string } | undefined;
     // Whatever the state page says about this session is about to be untrue. A document never fed it.
@@ -111,6 +117,7 @@ export function deleteSession(db: Db, source: string, id: string): number {
 
 export function deleteProject(db: Db, key: string): number {
   return db.transaction((): number => {
+    db.prepare('DELETE FROM project_merges WHERE project_key = ? OR into_key = ?').run(key, key);
     const rows = db
       .prepare('SELECT s.id FROM sessions s JOIN projects p ON p.id = s.project_id WHERE p.key = ?')
       .all(key) as { id: number }[];
@@ -377,6 +384,12 @@ export function getProject(db: Db, projectId: number, sessions: number, document
     documents: docs.map((d) => ({ session_id: publicId('doc', d.id), path: documentPath(d.id), title: d.title, updated_at: d.last_activity_at })),
     document_count: docCount,
   };
+}
+
+/** A session's digest with its structured body, or null when the session or its digest is missing. */
+export function getSessionDigest(db: Db, source: string, id: string): DigestRow | null {
+  const row = db.prepare('SELECT id FROM sessions WHERE source = ? AND source_session_id = ?').get(source, id) as { id: number } | undefined;
+  return row ? getDigest(db, row.id) : null;
 }
 
 export interface SessionPage {

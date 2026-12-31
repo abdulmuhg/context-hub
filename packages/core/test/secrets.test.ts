@@ -233,3 +233,47 @@ describe('stripSecrets: context-hub access tokens', () => {
     expect(stripSecrets(text)).toEqual({ text, counts: {} });
   });
 });
+
+describe('stripSecrets on lowercase config, bare bearer tokens and newer key formats', () => {
+  it.each([
+    ['api_key = ' + a(16), 'api_key = [REDACTED:env]'],
+    ['  client_secret: "' + a(12) + '"', '  client_secret: [REDACTED:env]'],
+    ['password: ' + a(10), 'password: [REDACTED:env]'],
+    ["access_token = '" + a(10) + "'", 'access_token = [REDACTED:env]'],
+  ])('redacts the value of a lowercase secret line: %s', (input, expected) => {
+    expect(stripSecrets(input).text).toBe(expected);
+  });
+
+  it.each(['token: string;', '  apiKey: string', 'monkey: 3', 'password: short', 'A Bearer token is needed here'])(
+    'leaves code and prose alone: %s',
+    (text) => {
+      expect(stripSecrets(text)).toEqual({ text, counts: {} });
+    },
+  );
+
+  it('redacts a bearer token that has no Authorization name before it', () => {
+    const out = stripSecrets(`curl -H "Bearer ${a(30)}" https://example.com`);
+    expect(out.text).toBe('curl -H "Bearer [REDACTED:bearer]" https://example.com');
+    expect(out.counts.bearer).toBe(1);
+  });
+
+  it('keeps the Authorization rule for a full header', () => {
+    expect(stripSecrets('Authorization: Bearer abc.def-123').text).toBe('Authorization: Bearer [REDACTED:auth_header]');
+  });
+
+  it.each([
+    ['supabase secret key', 'sb_' + 'secret_' + a(30), 'supabase'],
+    ['supabase access token', 'sb' + 'p_' + 'f'.repeat(40), 'supabase'],
+    ['stripe test key', 'sk_' + 'test_' + a(24), 'stripe'],
+    ['stripe webhook secret', 'wh' + 'sec_' + a(24), 'stripe'],
+  ])('replaces a %s', (_name, secret, type) => {
+    const out = stripSecrets(`before ${secret} after`);
+    expect(out.text).toBe(`before [REDACTED:${type}] after`);
+  });
+
+  it('is idempotent over the new shapes', () => {
+    const text = ['api_key = ' + a(16), `Bearer ${a(30)}`, 'sb_' + 'secret_' + a(30)].join('\n');
+    const once = stripSecrets(text);
+    expect(stripSecrets(once.text)).toEqual({ text: once.text, counts: {} });
+  });
+});

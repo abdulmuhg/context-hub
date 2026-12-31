@@ -11,12 +11,15 @@ import {
   autoOn,
   autoStatus,
   hookCommand,
+  lastDocsRun,
   runAutoChild,
+  runDocsTimer,
 } from './auto.js';
 import { antigravityInstalled, antigravityMcpRow, runClaudeCommand, summariesRow, type Mark } from './checks.js';
 import { ANTIGRAVITY_SKILLS, SLASH_COMMANDS } from './commands.js';
 import { isTrigger, TRIGGERS, type Effort, type Level, type Llm, type Trigger } from '@context-hub/core';
 import {
+  antigravityModelOf,
   DEFAULT_SUMMARY_EFFORT,
   DEFAULT_SUMMARY_MODEL,
   loadConfig,
@@ -29,6 +32,7 @@ import {
   type Config,
   type SummaryProvider,
 } from './config.js';
+import { GEMINI_PROJECT, importGemini } from './gemini.js';
 import { HUB_VERSION } from './version.js';
 import { LOCK_FILE, RERUN_FILE, releaseLock, startLockHeartbeat, waitForLock, type Held } from './lock.js';
 import { Fail, friendlyMessage } from './errors.js';
@@ -36,10 +40,20 @@ import { setupCase } from './setup.js';
 import { runResummarize } from './resummarize.js';
 import { NO_CHECKOUT } from './git-check.js';
 import type { CommandRunner } from './git-facts.js';
-import { applyOverrides, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
-import { listProjects, runSync, type ProjectRow, type SyncProgress, type SyncReport } from './sync.js';
+import { applyOverrides, NOTES_PREFIX, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
+import { buildLlm, listProjects, runSync, type ProjectRow, type SyncProgress, type SyncReport } from './sync.js';
 import { deleteRemote, exchangeDeviceCode, getStatus, requestConnectCode, sendHeartbeat, type Remote } from './upload.js';
-import { heartbeatOff, heartbeatOn, heartbeatScheduled, type ScheduleEnv, type ScheduleRunner } from './schedule.js';
+import {
+  DOCS_MINUTES,
+  docsTimerOff,
+  docsTimerOn,
+  docsTimerScheduled,
+  heartbeatOff,
+  heartbeatOn,
+  heartbeatScheduled,
+  type ScheduleEnv,
+  type ScheduleRunner,
+} from './schedule.js';
 
 export interface Io {
   home: string;
@@ -75,7 +89,7 @@ export interface Io {
   sleep?: (ms: number) => Promise<void>;
   /** The clock for the sync lock. Left out, the real time. Tests pass a fake. */
   now?: () => Date;
-  /** For the hourly heartbeat that `hub auto` sets up: the OS, and a runner for schtasks, launchctl or crontab. Tests pass fakes. */
+  /** For the timers that `hub auto` and `hub docs auto` set up: the OS, and a runner for schtasks, launchctl or crontab. Tests pass fakes. */
   platform?: NodeJS.Platform;
   runSchedule?: ScheduleRunner;
 }
@@ -109,7 +123,9 @@ Advanced:
   assign <session> <project>           set the project of one session
   sync [--project P] [--session S] [--dry-run] [--all] [--trigger T]   (--project narrows tracked projects; --all lifts the cap on summaries;
                                        --trigger names what started it on the dashboard: terminal, slash, auto or other)
+  sync | resummarize ... [--provider P] [--model M]   use this summary tool and model for this run only, settings unchanged
   summaries [model <id> | effort <level>]   show or change how this computer writes summaries
+  summaries antigravity-model <name>   the model Antigravity uses (with provider antigravity, or auto's fallback)
   summaries provider <claude-code|auto|antigravity>  which local CLI writes summaries (default claude-code)
   resummarize [<project>] [--all] [--model-not ID]   rewrite older summaries with this computer's model
   forget <project> | forget --session <source>:<id>
@@ -121,12 +137,42 @@ Advanced:
   docs [list]                          list the folders of notes uploaded as documents
   docs add <folder> [--project P] [--as LABEL] [--exclude a,b]
                                        upload a folder's Markdown files with its tracked project
-  docs remove <label|folder>           stop uploading a folder (uploaded copies stay)`;
+                                       (--project notes:NAME files them under a project of their own;
+                                       a * in --exclude stands for any characters: "*-transcript.md")
+  docs remove <label|folder>           stop uploading a folder (uploaded copies stay)
+  docs auto on | off | status          upload changed notes every ${DOCS_MINUTES} minutes, without writing summaries
+  import gemini <file|folder> [--project P]
+                                       take in a Google Takeout export of Gemini chats (MyActivity.json);
+                                       they upload with the next hub sync, to local:gemini unless P is named`;
 
 const LEVELS: Level[] = ['off', 'warn', 'partial', 'full'];
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const PROVIDERS: SummaryProvider[] = ['auto', 'claude-code', 'antigravity'];
-const SESSION_KEY = /^(claude-code|codex|antigravity):.+$/;
+const SESSION_KEY = /^(claude-code|codex|antigravity|gemini):.+$/;
+
+/**
+ * This computer's summary settings with `--provider` and `--model` applied for one run. `--model` names the
+ * Antigravity model when the run uses Antigravity only, and the Claude Code model otherwise.
+ */
+export function runSummaries(summaries: Config['summaries'], provider: string | undefined, model: string | undefined): NonNullable<Config['summaries']> {
+  if (provider !== undefined && !PROVIDERS.includes(provider as SummaryProvider)) {
+    throw new Fail(`Provider must be one of: ${PROVIDERS.join(', ')}.`);
+  }
+  if (model !== undefined && model.trim() === '') throw new Fail('--model needs a model name.');
+  const out = { ...summaries, ...(provider !== undefined ? { provider: provider as SummaryProvider } : {}) };
+  if (model !== undefined) {
+    if (out.provider === 'antigravity') out.antigravity_model = model;
+    else out.model = model;
+  }
+  return out;
+}
+
+/** The summary writer for one run when `--provider` or `--model` is given; undefined when neither is. */
+function runLlm(io: Io, provider: string | undefined, model: string | undefined): { llm: Llm | null } | undefined {
+  if (provider === undefined && model === undefined) return undefined;
+  const cfg = loadConfig(io.hubDir);
+  return { llm: buildLlm({ ...cfg, summaries: runSummaries(cfg.summaries, provider, model) }, io.home) };
+}
 
 function need(value: string | undefined, what: string): string {
   if (!value) throw new Fail(`Missing ${what}.\n\n${USAGE}`);
@@ -285,8 +331,45 @@ async function personal(io: Io, args: string[]): Promise<void> {
   }
 }
 
+function importCase(io: Io, args: string[]): number {
+  const { values, positionals } = parseArgs({ args, options: { project: { type: 'string' } }, allowPositionals: true });
+  if (positionals[0] !== 'gemini') throw new Fail(USAGE);
+  const path = resolve(need(positionals[1], 'export file or folder'));
+  const cfg = loadConfig(io.hubDir);
+  let project = GEMINI_PROJECT;
+  if (values.project !== undefined) {
+    const matches = cfg.tracked.filter((k) => projectMatches(values.project!, k));
+    // Tracking uploads every session of a project, so an import must never switch it on for a code project.
+    if (matches.length !== 1) {
+      const why = matches.length === 0 ? `No tracked project matches "${values.project}".` : `"${values.project}" matches more than one tracked project.`;
+      throw new Fail(`${why} Leave out --project to use ${GEMINI_PROJECT}, or track the project first.`);
+    }
+    project = matches[0]!;
+  }
+  const r = importGemini(path, io.hubDir, project);
+  if (project === GEMINI_PROJECT && !cfg.tracked.includes(project)) {
+    cfg.tracked.push(project);
+    cfg.declined = cfg.declined.filter((k) => k !== project);
+    saveConfig(io.hubDir, cfg);
+    io.out(`Tracking ${project}, which holds only imported Gemini chats.`);
+  }
+  io.out(`Read ${plural(r.prompts, 'prompt')} from ${r.file}: ${plural(r.chats, 'chat')} (${r.created} new, ${r.updated} changed, ${r.unchanged} unchanged).`);
+  if (r.grouped > 0) io.out(`${plural(r.grouped, 'chat')} had no conversation link, so prompts less than an hour apart were put together.`);
+  if (r.noReply > 0) io.out(`${plural(r.noReply, 'prompt')} came without Gemini's reply; the export left it out.`);
+  if (r.skipped > 0) io.out(`Left out ${plural(r.skipped, 'record')} with no prompt, such as feedback or settings.`);
+  io.out(r.created + r.updated > 0 ? `Run \`hub sync\` to upload them to ${project}.` : 'Nothing new to upload.');
+  return 0;
+}
+
 /** The project a folder of notes belongs to: the one named, or the git repo the folder is in. */
 function docsProject(io: Io, folder: string, named: string | undefined): string {
+  if (named?.startsWith(NOTES_PREFIX)) {
+    const name = named.slice(NOTES_PREFIX.length);
+    if (name.trim() !== name || name === '' || /[#/\\]/.test(name)) {
+      throw new Fail(`"${named}" cannot name a project: write a name after ${NOTES_PREFIX}, without #, / or \\.`);
+    }
+    return named;
+  }
   const cfg = loadConfig(io.hubDir);
   if (named !== undefined) {
     const keys = [...new Set([...listProjects(scanOpts(io)).map((r) => r.key), ...cfg.tracked])];
@@ -304,8 +387,37 @@ function docsProject(io: Io, folder: string, named: string | undefined): string 
   return applyOverrides(key, '', cfg);
 }
 
-function docsCase(io: Io, args: string[]): number {
+async function docsAutoCase(io: Io, sub: string | undefined): Promise<number> {
+  if (sub === 'on') {
+    if (loadConfig(io.hubDir).docs.length === 0) throw new Fail('No document folders yet. Add one first with: hub docs add <folder>');
+    const failed = startDocsTimer(io);
+    if (failed !== null) throw new Fail(`Couldn't set up the timed upload of notes: ${failed}`);
+    io.out(`Every ${DOCS_MINUTES} minutes, hub uploads the notes that changed in your document folders.`);
+    return 0;
+  }
+  if (sub === 'off') {
+    io.out(docsTimerOff(scheduleEnv(io)) ? 'Timed upload of notes is off.' : 'Timed upload of notes was not on.');
+    return 0;
+  }
+  if (sub === 'status') {
+    io.out(docsTimerScheduled(scheduleEnv(io)) ? `Timed upload of notes: every ${DOCS_MINUTES} minutes.` : 'Timed upload of notes: off.');
+    const last = lastDocsRun(io.hubDir);
+    io.out(last ? `Last run: ${last}` : 'No timed run yet.');
+    return 0;
+  }
+  // What the timer itself runs.
+  if (sub === 'run') {
+    await runDocsTimer({ ...scanOpts(io), fetchImpl: io.fetchImpl, ...(io.now ? { now: io.now } : {}) });
+    // A session that ended meanwhile found the lock taken and left its sync to whoever held it.
+    if (existsSync(join(io.hubDir, RERUN_FILE)) && !existsSync(join(io.hubDir, LOCK_FILE))) spawnAutoChild(io);
+    return 0;
+  }
+  throw new Fail('Usage: hub docs auto on | off | status');
+}
+
+async function docsCase(io: Io, args: string[]): Promise<number> {
   const [sub, ...rest] = args;
+  if (sub === 'auto') return docsAutoCase(io, rest[0]);
   if (sub === undefined || sub === 'list') {
     const { docs } = loadConfig(io.hubDir);
     if (docs.length === 0) io.out('No document folders. Add one with: hub docs add <folder>');
@@ -327,8 +439,10 @@ function docsCase(io: Io, args: string[]): number {
     if (label === '' || /[#/\\]/.test(label)) throw new Fail(`"${label}" cannot name a folder: leave out #, / and \\.`);
     const exclude = (values.exclude ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     const cfg = loadConfig(io.hubDir);
-    // Tracking uploads every session of the project, so adding notes must never switch it on.
-    if (!cfg.tracked.includes(project)) {
+    // Tracking uploads every session of the project, so adding notes must never switch it on. A project
+    // of notes has no sessions, so there it is safe.
+    const notesOnly = project.startsWith(NOTES_PREFIX);
+    if (!notesOnly && !cfg.tracked.includes(project)) {
       throw new Fail(`${project} is not tracked. Documents upload only with a tracked project, and tracking also uploads its sessions. Run \`hub track ${project}\` first if you want both.`);
     }
     if (cfg.docs.some((f) => f.path === path)) throw new Fail(`${path} is already added. Remove it first to change it.`);
@@ -339,6 +453,10 @@ function docsCase(io: Io, args: string[]): number {
       throw new Fail(`${project} already has a folder called "${label}". Choose another with --as.`);
     }
     cfg.docs.push({ project, path, label, exclude });
+    if (notesOnly) {
+      cfg.tracked = [...new Set([...cfg.tracked, project])];
+      cfg.declined = cfg.declined.filter((k) => k !== project);
+    }
     saveConfig(io.hubDir, cfg);
     io.out(`Added ${path} as "${label}" for ${project}. Its Markdown files upload with the next hub sync.`);
     return 0;
@@ -394,6 +512,16 @@ export function scheduleEnv(io: Io): ScheduleEnv {
 export function startHeartbeat(io: Io): string | null {
   try {
     heartbeatOn(scheduleEnv(io), io.execPath ?? process.execPath, bundleOf(io));
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+/** Sets up the timed upload of notes. Returns null when it is on, or what went wrong. */
+export function startDocsTimer(io: Io): string | null {
+  try {
+    docsTimerOn(scheduleEnv(io), io.execPath ?? process.execPath, bundleOf(io));
     return null;
   } catch (e) {
     return (e as Error).message;
@@ -561,6 +689,8 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
           'auto-child': { type: 'boolean' },
           hook: { type: 'string' },
           trigger: { type: 'string' },
+          provider: { type: 'string' },
+          model: { type: 'string' },
         },
       });
       if (values.auto) {
@@ -573,6 +703,7 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         await runAutoChild({ ...scanOpts(io), fetchImpl: io.fetchImpl, ...(io.llm !== undefined ? { llm: io.llm } : {}) });
         return 0;
       }
+      const chosen = io.llm === undefined ? runLlm(io, values.provider, values.model) : undefined;
       const trigger = triggerOf(io, values.trigger);
       const dryRun = values['dry-run'] === true;
       const plain = !dryRun && !values.project && !values.session;
@@ -611,7 +742,7 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         report = await runSync({
           ...scanOpts(io),
           fetchImpl: io.fetchImpl,
-          ...(io.llm !== undefined ? { llm: io.llm } : {}),
+          ...(io.llm !== undefined ? { llm: io.llm } : chosen ?? {}),
           dryRun,
           all: values.all === true,
           project: values.project,
@@ -675,9 +806,10 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
     case 'resummarize': {
       const { values, positionals } = parseArgs({
         args: rest,
-        options: { all: { type: 'boolean' }, 'model-not': { type: 'string' } },
+        options: { all: { type: 'boolean' }, 'model-not': { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' } },
         allowPositionals: true,
       });
+      const chosen = io.llm === undefined ? runLlm(io, values.provider, values.model) : undefined;
       const report = await runResummarize({
         hubDir: io.hubDir,
         home: io.home,
@@ -685,7 +817,7 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         all: values.all === true,
         modelNot: values['model-not'],
         fetchImpl: io.fetchImpl,
-        ...(io.llm !== undefined ? { llm: io.llm } : {}),
+        ...(io.llm !== undefined ? { llm: io.llm } : chosen ?? {}),
       });
       io.out(`Rewrote ${report.rewritten.length} ${report.rewritten.length === 1 ? 'summary' : 'summaries'}.`);
       if (report.waiting.count > 0) io.out(`${plural(report.waiting.count, 'session')} waiting${report.waiting.reason ? `: ${report.waiting.reason}` : ''}`);
@@ -700,6 +832,15 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
         io.out(`provider: ${current.provider ?? 'claude-code'}`);
         io.out(`model: ${current.model ?? DEFAULT_SUMMARY_MODEL}`);
         io.out(`effort: ${current.effort ?? DEFAULT_SUMMARY_EFFORT}`);
+        io.out(`antigravity model: ${antigravityModelOf({ summaries: current })}`);
+        return 0;
+      }
+      if (what === 'antigravity-model') {
+        const model = need(value, 'Antigravity model name');
+        update(io, (cfg) => {
+          cfg.summaries = { ...cfg.summaries, antigravity_model: model };
+        });
+        io.out(`Antigravity summaries on this computer now use ${model}.`);
         return 0;
       }
       if (what === 'provider') {
@@ -788,6 +929,8 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
       return 0;
     case 'docs':
       return docsCase(io, rest);
+    case 'import':
+      return importCase(io, rest);
     default:
       throw new Fail(USAGE);
   }

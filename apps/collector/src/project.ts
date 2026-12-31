@@ -2,6 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { normalizeRemote } from '@context-hub/core';
 import { quietOptions } from './git-facts.js';
 
+/** Starts the key of a project that holds only notes. No session resolves to such a key, so tracking one uploads no sessions. */
+export const NOTES_PREFIX = 'notes:';
+
 export type GitRunner = (cwd: string, args: string[]) => string | null;
 
 export interface ResolveDeps {
@@ -149,6 +152,6 @@ export function applyOverrides(
 export function projectMatches(input: string, key: string): boolean {
   const wanted = (normalizeRemote(input) ?? input).toLowerCase();
   const k = key.toLowerCase();
-  if (k === wanted || k === `local:${wanted}`) return true;
+  if (k === wanted || k === `local:${wanted}` || k === `${NOTES_PREFIX}${wanted}`) return true;
   return k.split('/').pop() === wanted;
 }

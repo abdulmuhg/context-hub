@@ -23,6 +23,7 @@ describe('ids and names', () => {
   it.each([
     ['github.com/me/alpha', 'alpha'],
     ['local:notes', 'notes'],
+    ['notes:meetings', 'meetings'],
     ['unfiled', 'unfiled'],
   ])('projectName(%s) is %s', (key, name) => {
     expect(projectName(key)).toBe(name);

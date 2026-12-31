@@ -1,6 +1,6 @@
 # Using a hub
 
-The examples use `https://hub.abdulmughnialfikri.com`; replace it with your
+The examples use `https://hub.example.com`; replace it with your
 hub's address.
 
 ## 1. Read from the hub in the Claude apps
@@ -9,7 +9,7 @@ claude.ai, the Claude desktop app's chat and Claude mobile connect as a
 custom connector. Add it once, in claude.ai:
 
 1. **Customize > Connectors > Add custom connector.**
-2. URL: `https://hub.abdulmughnialfikri.com/mcp`. The hub also answers on
+2. URL: `https://hub.example.com/mcp`. The hub also answers on
    `/mcp/`, but use the form without the slash. Keep the default settings.
 3. When it asks you to sign in, get a one-time code (see
    [Sign-in codes](#sign-in-codes)) and enter it. Leave **"Also allow it to
@@ -38,7 +38,7 @@ upload token.
 ```mermaid
 flowchart TD
     start([New computer to connect]) --> q1{Is another computer<br/>or a browser already<br/>signed in to the dashboard?}
-    q1 -- Yes --> addc[Dashboard: Sign-ins<br/>› Add a computer]
+    q1 -- Yes --> addc[Dashboard: Computers<br/>› Add a computer]
     q1 -- No --> q2{Who runs the hub?}
     q2 -- Someone else --> owner[Ask the owner for a code<br/>from Add a computer]
     q2 -- You --> server[On the server:<br/>hub-admin device-code]
@@ -51,8 +51,8 @@ flowchart TD
 
 | You are | Get the computer code from |
 |---|---|
-| **Adding another computer** (one computer or browser is already signed in) | The dashboard: **Sign-ins > Add a computer**. It also shows the line to paste for each OS, with the code inside. |
-| **Using someone else's hub** | The hub's owner, from their **Sign-ins > Add a computer**. You never need server access. |
+| **Adding another computer** (one computer or browser is already signed in) | The dashboard: **Computers > Add a computer**. It also shows the line to paste for each OS, with the code inside. |
+| **Using someone else's hub** | The hub's owner, from their **Computers > Add a computer**. You never need server access. |
 | **Hosting the hub, first computer ever** (nothing is signed in yet) | The server: `docker compose exec context-hub hub-admin setup`, which prints the install line with the code inside. |
 
 A computer code only works in the install line or `hub login`, and a sign-in code (for browsers
@@ -61,19 +61,19 @@ Using one in the other's place just says "wrong or expired" and costs nothing.
 
 ### Install and log in
 
-Open **Sign-ins > Add a computer** on the dashboard. It shows one line for
+Open **Computers > Add a computer** on the dashboard. It shows one line for
 each OS with the code already inside. Paste the one for the new computer:
 
 **macOS and Linux:**
 
 ```bash
-curl -fsSL https://hub.abdulmughnialfikri.com/install | sh -s -- --code ABCD-EFGH
+curl -fsSL https://hub.example.com/install | sh -s -- --code ABCD-EFGH
 ```
 
 **Windows** (PowerShell, no extra setup):
 
 ```powershell
-$env:HUB_CODE='ABCD-EFGH'; irm https://hub.abdulmughnialfikri.com/install.ps1 | iex
+$env:HUB_CODE='ABCD-EFGH'; irm https://hub.example.com/install.ps1 | iex
 ```
 
 (`ABCD-EFGH` stands for your own code.) The line needs Node 22 or newer; if it
@@ -94,7 +94,7 @@ If you would rather type it yourself, `hub login` still works: it asks for the
 hub address, a name for the computer and the code.
 
 When it works, the checklist says `Connected to … as "<name>"`, and the
-computer appears on **Sign-ins > Tokens** with its own **Disconnect**, so a
+computer appears on **Access > Tokens** with its own **Disconnect**, so a
 lost computer can be cut off.
 
 ## 3. Choose projects and sync
@@ -163,9 +163,77 @@ hub when its file is deleted or renamed. A missing folder removes nothing.
 The id is `doc:<project>#<label>/<path>`, the same on every computer, so the
 same notes synced from two machines stay one document.
 
+A `*` in `--exclude` stands for any run of characters, so
+`--exclude "*-transcript.md"` leaves out every file whose name ends that way.
+Keep the quotes, or your shell may expand the `*` itself.
+
+Notes that belong to no repo, such as meeting notes, can have a project of
+their own: name it `notes:<name>`. It holds only notes. No session is ever filed
+under such a name, so it is tracked for you.
+
+#### Upload notes on a timer
+
+```bash
+hub docs auto on        # upload changed notes every 15 minutes
+hub docs auto status    # is it on, and what did the last run do
+hub docs auto off
+```
+
+This uploads your document folders and nothing else: it reads no sessions,
+writes no summaries, and contacts the hub only when a note changed. It is off
+until you turn it on, and separate from `hub auto`. It uses the same scheduler
+as the [heartbeat](#sync-automatically-claude-code--antigravity) and logs to
+`~/.context-hub/docs-auto.log`. On a Windows laptop, Task Scheduler runs it
+only while plugged in.
+
+For example, a meeting app that saves each note as a Markdown file, with the
+full transcript beside it in `<note>-transcript.md`:
+
+```bash
+hub docs add <folder> --project notes:meetings --as mac --exclude "*-transcript.md"
+hub docs auto on
+```
+
+On a second computer use another label (`--as pc`), so two notes with the same
+name stay two documents. If the app writes the transcript into the note itself,
+`--exclude` cannot take it out, so look at one saved file first. Before anything
+goes up, `hub sync --dry-run --project notes:meetings` counts the documents that
+would.
+
 Documents are not summarised. Assistants see them listed in `get_project`,
 find them with `search` (source `doc`), and read them whole with
 `get_session`. Secrets and personal data are stripped exactly as for sessions.
+
+### Import your Gemini chats
+
+The Gemini apps keep chats in your Google account, not on your computer, so
+they come in from a Google Takeout export, run by hand now and then:
+
+1. Open [takeout.google.com](https://takeout.google.com), click **Deselect
+   all**, then tick **My Activity**.
+2. Under My Activity, click **All activity data included**, deselect all,
+   tick only **Gemini Apps**, and click **OK**.
+3. Click **Multiple formats** and set **Activity records** to **JSON**.
+   The default, HTML, can't be imported.
+4. Create the export and download it when Google emails you, then unzip it.
+5. Import it and upload:
+
+```bash
+hub import gemini ~/Downloads/Takeout   # or the MyActivity.json file itself
+hub sync
+```
+
+Chats go to their own project, `local:gemini`, which the first import starts
+tracking. `--project P` files them under a project you already track instead.
+Importing again is safe: unchanged chats stay as they are, grown ones are
+updated, and a chat a later export no longer holds stays on the hub.
+
+The export is one record per prompt. A record that links to its conversation
+is put back into that chat; prompts with no link are grouped by time, with a
+new chat after an hour's pause, so two chats held at once can merge. Google
+leaves some replies out of the export, and those prompts come in without one.
+Each chat is summarised like a session, up to 20 a sync, so a large
+first import takes a few syncs (or `hub sync --all`).
 
 ### Summaries come from Claude Code on your computer
 
@@ -188,6 +256,12 @@ and `agy` cannot yet be started with its tools turned off:
   of a run when Claude Code is signed out or hits its usage limit.
 - `hub summaries provider antigravity` uses only Antigravity.
 - `hub summaries provider claude-code` goes back to the default.
+- `hub summaries antigravity-model <name>` sets the model Antigravity uses,
+  apart from the Claude Code model, so `auto` can fall back to it. Use a name
+  that `agy` lists; when it does not know the name, the run stops and says so.
+- `--provider <claude-code|auto|antigravity>` and `--model <name>` on
+  `hub sync` or `hub resummarize` choose for that run only, leaving the
+  settings as they are: `hub sync --provider antigravity --model "Gemini Neon (Low)"`.
 
 - The default model is `claude-haiku-5-5` at low effort. `hub summaries` shows
   the settings; `hub summaries model <id>` and `hub summaries effort <level>`
@@ -261,7 +335,7 @@ To read from the hub inside Antigravity, add the hub's MCP endpoint with a
 read-scope token (`hub-admin token create --label antigravity --scope read`):
 
 ```bash
-agy mcp add --header "Authorization: Bearer <read-token>" context-hub https://hub.abdulmughnialfikri.com/mcp
+agy mcp add --header "Authorization: Bearer <read-token>" context-hub https://hub.example.com/mcp
 ```
 
 | Command | What it does |
@@ -278,16 +352,32 @@ name when there is none.
 
 ## 5. The dashboard
 
-Open the hub's address in a browser: https://hub.abdulmughnialfikri.com.
+Open the hub's address in a browser: https://hub.example.com.
 Signed out, every page is the sign-in screen. Sign in with a one-time code;
 the browser stays signed in for 30 days.
 
 | Page | What it shows |
 |---|---|
-| **Overview** | Healthy or Needs attention, counts, the last sync, the last backup (and whether it reached off-site storage), anything wrong right now, recent activity, and the running version. A **Model spend** card shows what the hub's own fallback key spent today (UTC day), the calls made today and the last 30 days, and the daily limit when one is set. `hub-admin usage [--days N]` gives the same per day, by kind and by project. |
-| **Activity** | Everything saved into the hub and read from it over the last 30 days, and by whom. Under a computer's name it says what started the upload: a terminal, `/hub-sync`, auto sync, or no terminal (anything else, such as a script). |
-| **Projects** | Every project and its summary; open one for its full briefing, recent sessions and notes, and its documents. |
-| **Sign-ins** | Every way in: Claude apps, tokens and browsers, each with a **Disconnect** that asks once and says what breaks. A computer can also be marked **away** (its pages wait quietly) or **retired** (its pages fold into one line); the mark clears by itself at its next sync. |
+| **Feed** | The home page. Recent activity with a 30-day chart, filterable by project and direction, beside a side panel: notifications (problems, away computers, notices), your computers, model spend, the hub's status (last sync, last backup and whether it reached off-site storage) and the running version. The **Model spend** card shows what the hub's own fallback key spent today (UTC day), the calls made today and the last 30 days, and the daily limit when one is set. `hub-admin usage [--days N]` gives the same per day, by kind and by project. |
+| **Activity** | Opened from **See all activity** on the Feed. Everything saved into the hub and read from it over the last 30 days, and by whom. Under a computer's name it says what started the upload: a terminal, `/hub-sync`, auto sync, or no terminal (anything else, such as a script). |
+| **Projects** | Every project and its summary, with a search box; open one for its full briefing, recent sessions and notes, and its documents. |
+| **Computers** | The computers that upload, with when each last synced and was last heard from, and **Add a computer**. A computer can be marked **away** (its pages wait quietly) or **retired** (its pages fold into one line); the mark clears by itself at its next sync. |
+| **Access** | Every way in: Claude apps, tokens and browsers, each with a **Disconnect** that asks once and says what breaks. **New sign-in code** and **Add a computer** make one-time codes, and **Connect a Claude app** shows the address to add in claude.ai. |
+
+With `EXPLORE=on`, every page has a search box, so you can look things up without an assistant:
+
+- **Search** covers sessions, notes and documents, with filters for project, type and date. A word of three letters or more also matches the start of a longer one, words in double quotes match only as written, and results that hold some of the words follow the ones that hold them all. With no words it lists everything, newest first.
+- **A session** opens with its decisions, what was open at its end, and the conversation, tool calls folded. Each decision links to the message behind it. A note or document opens as one text.
+- **A project** opens with where it stands now, then what is open, past decisions, and its sessions and documents. Every decision its sessions recorded is listed too, each with a link to the message behind it.
+- **Older names**, at the bottom of a project's page, shows a project that was once stored under another name together with this one: one line in the list, one page, one search filter. Nothing stored moves, **Separate** undoes it, and assistants still see both names.
+- **Tags** are read from the summaries of sessions and notes by rules, without a model: tools and services by name, tickets (`APP-123`), pull requests, and the files and links a summary lists. Each opens a page with its projects and sessions, and filters a search. A session shows the sessions that share the rarest of its tags, and a project the projects that use the same tools. On a tag's page you can rename it, merge it with another or remove it; **Tags**, on the Projects page, lists them all and takes tools of your own. A pull request written only as a number counts for the project the session is in.
+- **Home** is where the hub opens: a larger search box, then your projects by newest activity, beside **Loose ends**, which are the open items in each project's briefing. **All loose ends** lists them for every project, the one untouched for longest first. The Feed, with notifications, computers, model spend and the hub's status, moves to **Sync**; Home only shows a line when there is a problem.
+- **Graph**, on the Projects page, draws the projects as dots and the tags that link them. Pick a dot to see what it links to and, for a project, its latest decisions; drag to move around, scroll or pinch to zoom. A tag gets a dot when it links at least two projects, and none when more than a quarter of all projects have it. Scratch folders are never drawn. Under **Work projects**, tick the ones that are work: **Hide work** then leaves them off the graph, for when others can see your screen. The other pages still show them. A small graph sits beside search results and on a project's page.
+- **Scratch folders** fold into one line under the project list.
+
+What you search for and open here is not written to the activity log.
+
+With `LANDING=on`, a **Waitlist** page (from the Feed's side panel) lists who joined, and signed-out visitors see the landing page and a `/privacy` page.
 
 ## Sign-in codes
 
@@ -296,7 +386,7 @@ code**: one-time, valid 10 minutes.
 
 ```mermaid
 flowchart LR
-    a[Dashboard: Sign-ins<br/>› New sign-in code] --> code[/Sign-in code/]
+    a[Dashboard: Access<br/>› New sign-in code] --> code[/Sign-in code/]
     b[A connected computer:<br/>hub connect] --> code
     c[On the server:<br/>hub-admin connect-code] --> code
     code --> use1[Browser: the hub's sign-in page]

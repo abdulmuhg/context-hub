@@ -76,12 +76,14 @@ interface DigestLine {
   project: string;
   error: string | null;
   next_attempt_at: string | null;
+  /** The computer's name when a computer wrote (or failed) the summary; null for the server. */
+  written_by: string | null;
 }
 
 const digestLines = (db: Db, status: 'failed' | 'refused'): DigestLine[] =>
   db
     .prepare(
-      `SELECT s.source || ':' || s.source_session_id AS ref, p.key AS project, d.error, d.next_attempt_at
+      `SELECT s.source || ':' || s.source_session_id AS ref, p.key AS project, d.error, d.next_attempt_at, d.written_by
        FROM digests d JOIN sessions s ON s.id = d.session_id JOIN projects p ON p.id = s.project_id
        WHERE d.status = ? ORDER BY s.id`,
     )
@@ -179,12 +181,18 @@ export function computeHealth(db: Db, cfg: WebConfig, now: string): Health {
   const problems: Problem[] = [];
 
   // Each failed summary, still retrying: the session, its project, the stored reason and the next try.
+  // A summary a computer gave up on has no next attempt: nothing retries it until it is asked to, so say how.
   for (const d of digestLines(db, 'failed')) {
+    const head = `Summary failed for ${d.ref} in ${d.project}: ${reason(d.error).replace(/\.$/, '')}.`;
+    if (d.next_attempt_at !== null) {
+      problems.push({ kind: 'digest-failed', ref: d.ref, text: `${head} Next attempt`, at: d.next_attempt_at });
+      continue;
+    }
+    const where = d.written_by === null ? 'a computer that tracks it' : d.written_by;
     problems.push({
       kind: 'digest-failed',
       ref: d.ref,
-      text: `Summary failed for ${d.ref} in ${d.project}: ${reason(d.error)}. Next attempt`,
-      ...(d.next_attempt_at === null ? {} : { at: d.next_attempt_at }),
+      text: `${head} It is not retried on its own: once the cause is fixed, run hub resummarize ${projectName(d.project)} on ${where}.`,
     });
   }
 

@@ -3,6 +3,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  antigravityModelOf,
+  claudeModelOf,
+  DEFAULT_ANTIGRAVITY_SUMMARY_MODEL,
+  DEFAULT_SUMMARY_MODEL,
   hubDir,
   loadConfig,
   loadPersonal,
@@ -142,5 +146,25 @@ describe('settingsFingerprint: collector revision', () => {
     expect(Number.isInteger(COLLECTOR_REVISION)).toBe(true);
     expect(settingsFingerprint(cfg, [])).toBe(settingsFingerprint(cfg, [], COLLECTOR_REVISION));
     expect(settingsFingerprint(cfg, [], COLLECTOR_REVISION + 1)).not.toBe(settingsFingerprint(cfg, []));
+  });
+});
+
+describe('summary models per provider', () => {
+  it('keeps the default for each when nothing is set', () => {
+    expect(antigravityModelOf({})).toBe(DEFAULT_ANTIGRAVITY_SUMMARY_MODEL);
+    expect(claudeModelOf({})).toBe(DEFAULT_SUMMARY_MODEL);
+  });
+
+  it('gives auto a Claude model and an Antigravity model of its own', () => {
+    const cfg = { summaries: { provider: 'auto' as const, model: 'claude-sonnet-5-6', antigravity_model: 'Gemini Neon (Low)' } };
+    expect(claudeModelOf(cfg)).toBe('claude-sonnet-5-6');
+    expect(antigravityModelOf(cfg)).toBe('Gemini Neon (Low)');
+  });
+
+  it('still reads an Antigravity model set with summaries model, and never hands it to Claude', () => {
+    const cfg = { summaries: { provider: 'auto' as const, model: 'gemini-3.8-flash-low' } };
+    expect(antigravityModelOf(cfg)).toBe('gemini-3.8-flash-low');
+    expect(claudeModelOf(cfg)).toBe(DEFAULT_SUMMARY_MODEL);
+    expect(antigravityModelOf({ summaries: { provider: 'antigravity', model: 'Gemini Neon (Low)' } })).toBe('Gemini Neon (Low)');
   });
 });

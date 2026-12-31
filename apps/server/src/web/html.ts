@@ -7,10 +7,10 @@ export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-// Nothing is loaded from anywhere but this host, the Google Fonts CDN and data: images.
+// Nothing is loaded from anywhere but this host and data: images.
 // No inline script or style is allowed, so the theme switch and the look live in /assets.
 export const CSP =
-  "default-src 'none'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; " +
+  "default-src 'none'; style-src 'self'; " +
   "script-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /** The headers every dashboard answer carries, page or redirect. */
@@ -71,10 +71,18 @@ export function sendPage(res: ServerResponse, status: number, title: string, inn
 }
 
 export type NavKey = 'feed' | 'projects' | 'computers' | 'access';
+/** The page a signed-in page belongs to. Search has no entry of its own: its box is on every page. Home has one only with EXPLORE=on. */
+export type ActivePage = NavKey | 'home' | 'search';
 
 const icon = (paths: string): string => `<svg ${ICON_ATTRS}>${paths}</svg>`;
 
-const NAV: ReadonlyArray<{ key: NavKey; href: string; label: string; icon: string }> = [
+interface NavItem {
+  key: NavKey | 'home';
+  href: string;
+  label: string;
+  icon: string;
+}
+const NAV: readonly NavItem[] = [
   { key: 'feed', href: '/', label: 'Feed', icon: icon('<path d="M22 12h-4l-3 8L9 4l-3 8H2"/>') },
   {
     key: 'projects',
@@ -96,10 +104,31 @@ const NAV: ReadonlyArray<{ key: NavKey; href: string; label: string; icon: strin
   },
 ];
 
+// With EXPLORE=on the hub opens on a home page, and the Feed, with the hub's health, is a page of its own.
+const [FEED, PROJECTS, ...REST] = NAV as [NavItem, NavItem, ...NavItem[]];
+const HOME_NAV: readonly NavItem[] = [
+  { key: 'home', href: '/', label: 'Home', icon: icon('<path d="m3 11 9-8 9 8M5 9.5V20h5v-6h4v6h5V9.5"/>') },
+  PROJECTS,
+  { ...FEED, href: '/sync', label: 'Sync' },
+  ...REST,
+];
+
+const navLinks = (nav: readonly NavItem[], active: ActivePage): string =>
+  `<nav class="nav" aria-label="Pages">` +
+  nav
+    .map(
+      (n) =>
+        `<a href="${n.href}" title="${n.label}"${n.key === active ? ' aria-current="page"' : ''}>${n.icon}<span class="nav-label">${n.label}</span></a>`,
+    )
+    .join('') +
+  `</nav>`;
+
 const COLLAPSE_ICON = icon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-2 2 2 2"/>');
 const SIDEBAR_TOGGLE = `<button type="button" class="icon-button quiet sidebar-toggle" data-sidebar-toggle aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar">${COLLAPSE_ICON}</button>`;
 
 const SIGN_OUT_ICON = icon('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>');
+
+const CONTENT_START = `<main class="content">`;
 
 /**
  * The signed-in page: a sidebar with the name, the pages, the theme switch and Sign out, then `body`.
@@ -107,21 +136,32 @@ const SIGN_OUT_ICON = icon('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M1
  * screens keep only the icons, and on a phone the pages become a bar along the bottom. `body` is
  * trusted HTML the caller has already escaped.
  */
-export function pageShell(o: { title: string; active: NavKey; csrf: string; body: string }): string {
-  const links = NAV.map(
-    (n) =>
-      `<a href="${n.href}" title="${n.label}"${n.key === o.active ? ' aria-current="page"' : ''}>${n.icon}<span class="nav-label">${n.label}</span></a>`,
-  ).join('');
+export function pageShell(o: { title: string; active: ActivePage; csrf: string; body: string }): string {
   return (
     `<!doctype html><html lang="en"><head>${head(`${o.title} - context-hub`)}</head><body><div class="shell">` +
     `<header class="sidebar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ch</span><span class="brand-name">context-hub</span></a>` +
-    `<nav class="nav" aria-label="Pages">${links}</nav>` +
+    navLinks(o.active === 'home' ? HOME_NAV : NAV, o.active) +
     `<div class="sidebar-foot">${SIDEBAR_TOGGLE}${THEME_BUTTON}` +
     `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${escapeHtml(o.csrf)}">` +
     `<button type="submit" class="quiet sign-out" title="Sign out">${SIGN_OUT_ICON}<span class="nav-label">Sign out</span></button></form></div>` +
     `</header>` +
-    `<main class="content">${o.body}</main></div></body></html>`
+    `${CONTENT_START}${o.body}</main></div></body></html>`
   );
+}
+
+/** Gives a finished `pageShell` page the links it has with EXPLORE=on: Home first, and the Feed under Sync. */
+export function withHomeNav(page: string): string {
+  for (const active of ['search', ...NAV.map((n) => n.key)] as ActivePage[]) {
+    const links = navLinks(NAV, active);
+    if (page.includes(links)) return page.replace(links, () => navLinks(HOME_NAV, active));
+  }
+  return page;
+}
+
+/** Puts trusted HTML at the top of a finished `pageShell` page. Escaped text can't hold the tag it looks for. */
+export function atTopOfContent(page: string, html: string): string {
+  const i = page.indexOf(CONTENT_START) + CONTENT_START.length;
+  return page.slice(0, i) + html + page.slice(i);
 }
 
 /** A 302 to another page. Carries the same headers, and never a body that could leak what was asked for. */
@@ -144,7 +184,7 @@ export interface SignInView {
 /** The only page a signed-out browser is shown. It says nothing about what is stored. */
 export function signInPage(res: ServerResponse, v: SignInView): void {
   const note = v.blocked
-    ? `<p role="alert">Too many wrong codes. Try again in 15 minutes.</p>`
+    ? `<p role="alert">Too many wrong codes. Try again in 15 minutes. Get a new code from one of the places below.</p>`
     : v.wrongCode
       ? `<p role="alert">That code is wrong or has expired.</p>`
       : '';
@@ -156,11 +196,32 @@ export function signInPage(res: ServerResponse, v: SignInView): void {
 ${note}
 <form method="post" action="/login" autocomplete="off">
 <label for="code">Sign-in code</label>
-<p>Get a code from a connected computer with <code>hub connect</code>, or from the dashboard's Access page.</p>
+<p>Enter a one-time code. Each code works once and expires after ten minutes.</p>
 <input type="text" id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false">
-<button type="submit">Sign in</button>
+<button type="submit" class="primary">Sign in</button>
 </form>
+<details class="signin-help"><summary>Where do I get a code?</summary>
+<ul>
+<li>On a computer already connected to this hub: <code>hub connect</code></li>
+<li>In a browser already signed in: Access, then New sign-in code</li>
+<li>On the server, if neither works: <code>docker compose exec context-hub hub-admin connect-code</code></li>
+</ul>
+<p>Setting up a new hub? <code>hub-admin setup</code> prints your first code.</p>
+</details>
 ${v.landing ? '<p><a href="/">What is context-hub?</a></p>' : ''}</main>`,
+  );
+}
+
+/**
+ * The 404 a browser gets for an address the hub does not have, instead of the API's JSON. It names
+ * nothing that is stored and links only to the hub's own front pages.
+ */
+export function notFoundPage(res: ServerResponse): void {
+  sendPage(
+    res,
+    404,
+    'Page not found - context-hub',
+    `<main class="signin"><h1>Page not found</h1><p>There is no page at this address.</p><p><a href="/">Go to the hub's home page</a></p></main>`,
   );
 }
 

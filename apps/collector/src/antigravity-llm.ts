@@ -51,6 +51,29 @@ export class AntigravityTimeoutError extends Error {
   }
 }
 
+/** agy does not know the configured model. Every call would fail the same way, so the run stops. */
+export class AntigravityModelError extends Error {
+  constructor(
+    readonly model: string,
+    /** The model names agy listed, in its own words; empty when it listed none. */
+    readonly available: string[],
+  ) {
+    super(`Antigravity does not know the model "${model}"`);
+  }
+}
+
+/** Reads agy's "not recognized as a known model" answer: the names under "Available models:", one per line. */
+export function availableModels(text: string): string[] {
+  const at = text.search(/available models:/i);
+  if (at < 0) return [];
+  return text
+    .slice(at)
+    .split(/\r?\n/)
+    .slice(1)
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !l.startsWith('{') && l.length <= 80);
+}
+
 export class AntigravitySignInError extends Error {
   constructor() {
     super('Antigravity is not signed in. Run: agy');
@@ -74,6 +97,13 @@ interface ParsedAgyOutput {
 const SIGNED_OUT = /not logged in|unauthenticated|unauthorized|failed to authenticate|sign in|please log in|invalid credentials/i;
 const LIMIT = /usage limit|limit reached|rate limit|quota|resource exhausted|429/i;
 const REFUSAL = /refus|safety|content policy/i;
+/** agy's answer when the model takes no --effort, e.g. `--effort is not supported for model "gemini-3.8-flash-low"`. */
+const EFFORT_UNSUPPORTED = /--effort is not supported/i;
+/** agy's answer for a model id it does not have, e.g. `model gemini-3.8-flash-low is not recognized as a known model`. */
+const UNKNOWN_MODEL = /not recognized as a known model/i;
+
+/** agy refused the --effort flag for this model; the call is made again without it. */
+class AntigravityEffortUnsupportedError extends Error {}
 
 function parseOutput(stdout: string): ParsedAgyOutput {
   let conversationId: string | null = null;
@@ -121,6 +151,8 @@ export class AntigravityLlm extends PromptedLlm {
   private readonly run: ClaudeRunner;
   private readonly timeoutMs: number;
   private readonly home?: string;
+  /** Set once agy refuses --effort for this model, so later calls in the run leave it off. */
+  private effortUnsupported = false;
 
   constructor(opts: { model: string; effort: string; cmd: string; run?: ClaudeRunner; timeoutMs?: number; home?: string }) {
     super();
@@ -133,11 +165,24 @@ export class AntigravityLlm extends PromptedLlm {
   }
 
   protected async ask<T>(call: AskCall): Promise<T> {
+    if (!this.effortUnsupported) {
+      try {
+        return await this.askOnce<T>(call, true);
+      } catch (e) {
+        if (!(e instanceof AntigravityEffortUnsupportedError)) throw e;
+        // Models such as gemini-3.8-flash-low carry their thinking level in the name, and newer agy
+        // releases refuse --effort for them. Ask again without it, and leave it off for the rest of the run.
+        this.effortUnsupported = true;
+      }
+    }
+    return await this.askOnce<T>(call, false);
+  }
+
+  private async askOnce<T>(call: AskCall, withEffort: boolean): Promise<T> {
     const args = [
       '--model',
       this.model,
-      '--effort',
-      this.effort,
+      ...(withEffort ? ['--effort', this.effort] : []),
       '--input-format',
       'stream-json',
       '--output-format',
@@ -153,12 +198,16 @@ export class AntigravityLlm extends PromptedLlm {
       if (out.timedOut) throw new AntigravityTimeoutError(this.timeoutMs);
       if (result === null) {
         const detail = out.stderr.trim() || out.stdout.trim() || `exit status ${out.status}`;
+        if (withEffort && EFFORT_UNSUPPORTED.test(detail)) throw new AntigravityEffortUnsupportedError(detail);
+        if (UNKNOWN_MODEL.test(detail)) throw new AntigravityModelError(this.model, availableModels(detail));
         if (SIGNED_OUT.test(detail)) throw new AntigravitySignInError();
         if (LIMIT.test(detail)) throw new AntigravityLimitError();
         throw new Error(`agy gave no usable answer: ${detail.slice(0, 300)}`);
       }
       const errText = typeof result.error === 'string' && result.error ? result.error : typeof result.response === 'string' ? result.response : '';
       if (result.status === 'ERROR') {
+        if (withEffort && EFFORT_UNSUPPORTED.test(errText)) throw new AntigravityEffortUnsupportedError(errText);
+        if (UNKNOWN_MODEL.test(errText)) throw new AntigravityModelError(this.model, availableModels(errText));
         if (SIGNED_OUT.test(errText)) throw new AntigravitySignInError();
         if (LIMIT.test(errText)) throw new AntigravityLimitError();
         if (result.finished_reason && REFUSAL.test(result.finished_reason)) throw new LlmRefusal(result.finished_reason);

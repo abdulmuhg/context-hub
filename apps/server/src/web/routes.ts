@@ -7,8 +7,16 @@ import { markComputer } from '../devices.js';
 import { revokeToken } from '../tokens.js';
 import { addToWaitlist, normalizeEmail } from '../waitlist.js';
 import { isAsset, serveAsset } from './assets.js';
-import { landingPage, robotsTxt, waitlistThanksPage } from './landing.js';
-import { forbiddenPage, redirectTo, securityHeaders, sendDocument, signInPage } from './html.js';
+import { landingPage, privacyPage, robotsTxt, waitlistThanksPage } from './landing.js';
+import { addTool, hideTag, mergeTags, refreshTags, renameTag, separateTag } from '../tags.js';
+import { parseTagId, shownTag, tagNotFoundPage, tagPage, tagsPage } from './tags.js';
+import { setWorkProjects } from '../graph.js';
+import { graphPage } from './graph.js';
+import { mergeProject, projectFamily, separateProject } from '../project-merges.js';
+import { decisionsPage, parseDecisions, projectAddress, projectHomePage } from './project.js';
+import { parseAt, parseSearchQuery, SEARCH_BAR, searchPage, sessionNotFoundPage, sessionPage } from './explore.js';
+import { homePage, looseEndsPage } from './home.js';
+import { atTopOfContent, forbiddenPage, redirectTo, securityHeaders, sendDocument, signInPage, withHomeNav } from './html.js';
 import {
   activityPage,
   codePage,
@@ -44,6 +52,10 @@ export interface WebConfig {
   dailyBudgetUsd: number | null;
   /** Show the public landing page at / to signed-out visitors (LANDING=on). Off by default. */
   landing: boolean;
+  /** Search and readable sessions in the dashboard (EXPLORE=on). Off by default. */
+  explore?: boolean;
+  /** The address the privacy page gives for removal requests (PRIVACY_CONTACT). Left out, the page says to ask the hub's owner. */
+  privacyContact?: string;
   /** Server-side PostHog pageviews; main.ts leaves it out when POSTHOG_KEY is unset. */
   pageview?: PageviewCapture;
 }
@@ -70,16 +82,21 @@ export interface WebSession {
 const PAGES = new Set(['/', '/activity', '/projects', '/computers', '/sign-ins']);
 const PROJECT_PREFIX = '/projects/';
 const isPage = (path: string): boolean => PAGES.has(path) || path.startsWith(PROJECT_PREFIX);
-/** The pages a signed-in GET may ask for. The waitlist page exists only while the landing page is on. */
-const isDashboardPage = (path: string, landing: boolean): boolean => isPage(path) || (landing && path === '/waitlist');
+const SESSION_PREFIX = '/sessions/';
+const TAG_PREFIX = '/tags/';
+const TAG_ACTIONS = new Set(['/tags/add', '/tags/rename', '/tags/merge', '/tags/separate', '/tags/hide', '/tags/show']);
+const EXPLORE_PAGES = new Set(['/search', '/tags', '/graph', '/sync', '/loose-ends']);
+/** The pages a signed-in GET may ask for. The waitlist page exists only while the landing page is on, EXPLORE_PAGES, sessions and tags only with EXPLORE=on. */
+const isDashboardPage = (path: string, cfg: WebConfig): boolean =>
+  isPage(path) || (cfg.landing && path === '/waitlist') || (cfg.explore === true && (EXPLORE_PAGES.has(path) || path.startsWith(SESSION_PREFIX) || path.startsWith(TAG_PREFIX)));
 
 /**
- * The project key in `/projects/<encodeURIComponent(key)>`. The path is still percent-encoded here,
+ * The key or id in `/projects/<encodeURIComponent(key)>` and `/sessions/<encodeURIComponent(id)>`. The path is still percent-encoded here,
  * so a key with slashes is one segment; a segment that is empty, holds a real slash or is malformed
  * (`%zz`) is no key at all, and the caller answers the 404 page rather than failing.
  */
-function projectKeyFrom(path: string): string | null {
-  const raw = path.slice(PROJECT_PREFIX.length);
+function segmentAfter(prefix: string, path: string): string | null {
+  const raw = path.slice(prefix.length);
   if (raw === '' || raw.includes('/')) return null;
   try {
     return decodeURIComponent(raw);
@@ -91,12 +108,12 @@ function projectKeyFrom(path: string): string | null {
 /** The POST forms the dashboard owns. `/sign-ins/disconnect` is Task 8's; it is listed so no POST path is ambiguous. */
 const ACTIONS = new Set(['/logout', '/sign-ins/disconnect', '/sign-ins/code', '/sign-ins/mark', '/sign-ins/rename']);
 
-/** LANDING: unset, empty or `off` is off, `on` is on, anything else is a mistake worth stopping for. */
-export function parseLanding(raw: string | undefined): boolean {
+/** An on/off setting such as LANDING: unset, empty or `off` is off, `on` is on, anything else is a mistake worth stopping for. */
+export function parseSwitch(name: string, raw: string | undefined): boolean {
   const v = raw?.trim().toLowerCase() ?? '';
   if (v === '' || v === 'off') return false;
   if (v === 'on') return true;
-  throw new Error('LANDING must be on or off');
+  throw new Error(`${name} must be on or off`);
 }
 
 /**
@@ -164,6 +181,8 @@ async function joinWaitlist(req: IncomingMessage, res: ServerResponse, ctx: WebC
   } catch {
     return sendDocument(res, 400, landingPage('invalid', ctx.cfg.publicOrigin));
   }
+  // The hidden field is empty for people; a bot that fills it is thanked like anyone, and nothing is kept.
+  if ((form.get('website') ?? '') !== '') return sendDocument(res, 200, waitlistThanksPage());
   const email = normalizeEmail(form.get('email'));
   if (email === null) return sendDocument(res, 400, landingPage('invalid', ctx.cfg.publicOrigin));
   if (addToWaitlist(ctx.db, email, ctx.now()) === 'full') return sendDocument(res, 503, landingPage('full', ctx.cfg.publicOrigin));
@@ -184,8 +203,8 @@ function logout(res: ServerResponse, session: WebSession, ctx: WebCtx): void {
  */
 function disconnect(res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
   const target = findDisconnectTarget(ctx.db, form.get('kind') ?? '', form.get('id') ?? '', session.id);
-  if (target === null) return sendDocument(res, 404, disconnectNotFoundPage(session.csrf));
-  if (form.get('confirm') !== 'yes') return sendDocument(res, 200, disconnectConfirmPage(target, session.csrf));
+  if (target === null) return answer(res, ctx, 404, disconnectNotFoundPage(session.csrf));
+  if (form.get('confirm') !== 'yes') return answer(res, ctx, 200, disconnectConfirmPage(target, session.csrf));
   const now = ctx.now();
   if (target.kind === 'grant') revokeGrant(ctx.db, target.id, now);
   else if (target.kind === 'token') revokeToken(ctx.db, target.id, now);
@@ -204,7 +223,7 @@ function mark(res: ServerResponse, form: URLSearchParams, session: WebSession, c
   const choice = value === 'away' || value === 'retired' ? value : value === 'clear' ? null : undefined;
   // Digits only and a safe size, so nothing odd reaches the bind parameter.
   const ok = /^\d{1,15}$/.test(raw) && choice !== undefined && markComputer(ctx.db, Number(raw), choice, ctx.now());
-  if (!ok) return sendDocument(res, 404, markNotFoundPage(session.csrf));
+  if (!ok) return answer(res, ctx, 404, markNotFoundPage(session.csrf));
   redirectTo(res, '/computers');
 }
 
@@ -212,19 +231,61 @@ function mark(res: ServerResponse, form: URLSearchParams, session: WebSession, c
 function rename(res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
   const raw = form.get('id') ?? '';
   const ok = /^\d{1,15}$/.test(raw) && renameGrant(ctx.db, Number(raw), form.get('label') ?? '');
-  if (!ok) return sendDocument(res, 404, renameNotFoundPage(session.csrf));
+  if (!ok) return answer(res, ctx, 404, renameNotFoundPage(session.csrf));
   redirectTo(res, '/sign-ins');
+}
+
+/** Answers an action with a page, with the links the other pages have. */
+const answer = (res: ServerResponse, ctx: WebCtx, status: number, html: string): void => sendDocument(res, status, ctx.cfg.explore === true ? withHomeNav(html) : html);
+
+const toProject = (res: ServerResponse, key: string): void => redirectTo(res, `${PROJECT_PREFIX}${encodeURIComponent(key)}`);
+
+/** Shows one project under another from now on. Nothing stored moves. With no project picked it only goes back. */
+function merge(res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
+  const into = form.get('into') ?? '';
+  const older = form.get('key') ?? '';
+  if (projectFamily(ctx.db, into).length === 0) return answer(res, ctx, 404, projectNotFoundPage(session.csrf));
+  if (older !== '' && !mergeProject(ctx.db, older, into, ctx.now())) return answer(res, ctx, 404, projectNotFoundPage(session.csrf));
+  toProject(res, into);
+}
+
+/** Shows an older name as its own project again, and opens it. */
+function separate(res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
+  const key = form.get('key') ?? '';
+  if (!separateProject(ctx.db, key)) return answer(res, ctx, 404, projectNotFoundPage(session.csrf));
+  toProject(res, key);
+}
+
+/** The owner's changes to a tag: each opens the tag it leaves behind, or the list. An id naming no tag is a 404 that changes nothing. */
+function changeTag(res: ServerResponse, action: string, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
+  if (action === 'add') {
+    const added = addTool(ctx.db, form.get('name') ?? '', form.get('words') ?? '', ctx.now());
+    return added === null ? answer(res, ctx, 400, tagsPage(ctx.db, session.csrf, true)) : redirectTo(res, `${TAG_PREFIX}${added}`);
+  }
+  const id = parseTagId(form.get('id'));
+  const into = form.get('into') ?? '';
+  const ok =
+    id !== null &&
+    (action === 'rename'
+      ? renameTag(ctx.db, id, form.get('label') ?? '')
+      : action === 'merge'
+        ? into === '' || mergeTags(ctx.db, id, parseTagId(into) ?? -1)
+        : action === 'separate'
+          ? separateTag(ctx.db, id)
+          : hideTag(ctx.db, id, action === 'hide'));
+  if (!ok) return answer(res, ctx, 404, tagNotFoundPage(session.csrf));
+  redirectTo(res, action === 'hide' ? '/tags' : `${TAG_PREFIX}${id}`);
 }
 
 /** Issues a one-time code of the asked purpose and shows it once; any other purpose is a 400 and stores nothing. */
 function issueCode(req: IncomingMessage, res: ServerResponse, form: URLSearchParams, session: WebSession, ctx: WebCtx): void {
   const purpose = form.get('purpose');
   if (purpose !== 'signin' && purpose !== 'device') {
-    return sendDocument(res, 400, codeRefusedPage(session.csrf));
+    return answer(res, ctx, 400, codeRefusedPage(session.csrf));
   }
   const { code } = createConnectCode(ctx.db, ctx.now(), purpose);
   const os = /Windows/i.test(req.headers['user-agent'] ?? '') ? 'windows' : 'unix';
-  sendDocument(res, 200, codePage(purpose, code, ctx.cfg.publicOrigin, session.csrf, os));
+  answer(res, ctx, 200, codePage(purpose, code, ctx.cfg.publicOrigin, session.csrf, os));
 }
 
 /**
@@ -247,7 +308,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     }
     // A POST to a path the dashboard does not own is left to the 404, so the cookie is never
     // even looked up on, say, an unknown /api/ path.
-    if (!ACTIONS.has(path) && !isPage(path)) return false;
+    if (!ACTIONS.has(path) && !isPage(path) && !(ctx.cfg.explore === true && (TAG_ACTIONS.has(path) || path === '/graph/work'))) return false;
     const session = currentSession(req, ctx);
     if (session === null) {
       forbiddenPage(res);
@@ -278,6 +339,23 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
       rename(res, form, session, ctx);
       return true;
     }
+    if (ctx.cfg.explore === true && path === '/projects/merge') {
+      merge(res, form, session, ctx);
+      return true;
+    }
+    if (ctx.cfg.explore === true && path === '/projects/separate') {
+      separate(res, form, session, ctx);
+      return true;
+    }
+    if (path === '/graph/work') {
+      setWorkProjects(ctx.db, form.getAll('key'));
+      redirectTo(res, '/graph');
+      return true;
+    }
+    if (TAG_ACTIONS.has(path)) {
+      changeTag(res, path.slice(TAG_PREFIX.length), form, session, ctx);
+      return true;
+    }
     return false;
   }
 
@@ -286,7 +364,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
   // Counts each HTML page once it is sent. The session's random CSRF value is filled in below for
   // signed-in pages; only its hash leaves the server.
   let viewer: string | null = null;
-  if (method === 'GET' && ctx.cfg.pageview && (path === '/login' || isDashboardPage(path, ctx.cfg.landing))) {
+  if (method === 'GET' && ctx.cfg.pageview && (path === '/login' || isDashboardPage(path, ctx.cfg))) {
     const capture = ctx.cfg.pageview;
     res.once('finish', () => capture(req, res.statusCode, String(res.getHeader('Content-Type') ?? ''), viewer));
   }
@@ -295,6 +373,12 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     const text = robotsTxt(ctx.cfg.landing);
     res.writeHead(200, { ...securityHeaders(), 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(text) });
     res.end(method === 'HEAD' ? undefined : text);
+    return true;
+  }
+
+  // The privacy page exists while the landing page does: that is when strangers can reach the hub.
+  if (path === '/privacy' && ctx.cfg.landing) {
+    sendDocument(res, 200, privacyPage({ contact: ctx.cfg.privacyContact ?? null, analytics: ctx.cfg.pageview !== undefined }));
     return true;
   }
 
@@ -307,7 +391,7 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     serveAsset(req, res, path);
     return true;
   }
-  if (!isDashboardPage(path, ctx.cfg.landing)) return false;
+  if (!isDashboardPage(path, ctx.cfg)) return false;
 
   const session = currentSession(req, ctx);
   if (session === null && path === '/' && ctx.cfg.landing) {
@@ -319,39 +403,91 @@ export async function handleWeb(req: IncomingMessage, res: ServerResponse, path:
     return true;
   }
   viewer = session.csrf;
-  if (path === '/') {
+  const explore = ctx.cfg.explore === true;
+  const send = (status: number, html: string): void => sendDocument(res, status, explore ? atTopOfContent(withHomeNav(html), SEARCH_BAR) : html);
+  // The query string is not part of `path`, so filters and page numbers are read here.
+  const params = new URL(req.url ?? '/', 'http://local').searchParams;
+  if (path === '/' && explore) {
+    // The page has the search box itself, larger.
+    sendDocument(res, 200, homePage(ctx.db, ctx.cfg, ctx.now(), session.csrf));
+    return true;
+  }
+  if (path === '/' || path === '/sync') {
     // The Feed takes the same filters as the Activity page; it ignores the page number.
-    const params = new URL(req.url ?? '/', 'http://local').searchParams;
-    sendDocument(res, 200, overviewPage(ctx.db, ctx.cfg, ctx.now(), session.csrf, { ...parseActivityQuery(params), page: 1 }));
+    send(200, overviewPage(ctx.db, ctx.cfg, ctx.now(), session.csrf, { ...parseActivityQuery(params), page: 1 }, path));
+    return true;
+  }
+  if (path === '/loose-ends') {
+    send(200, looseEndsPage(ctx.db, session.csrf));
     return true;
   }
   if (path === '/activity') {
-    // The query string is not part of `path`, so the filter and the page number are read here.
-    const params = new URL(req.url ?? '/', 'http://local').searchParams;
-    sendDocument(res, 200, activityPage(ctx.db, parseActivityQuery(params), session.csrf));
+    send(200, activityPage(ctx.db, parseActivityQuery(params), session.csrf));
     return true;
   }
   if (path === '/projects') {
-    sendDocument(res, 200, projectsPage(ctx.db, session.csrf, ctx.now()));
+    send(200, projectsPage(ctx.db, session.csrf, ctx.now(), explore));
     return true;
   }
   if (path === '/computers') {
-    sendDocument(res, 200, computersPage(ctx.db, session.csrf, ctx.now()));
+    send(200, computersPage(ctx.db, session.csrf, ctx.now()));
     return true;
   }
   if (path === '/waitlist') {
-    sendDocument(res, 200, waitlistPage(ctx.db, session.csrf));
+    send(200, waitlistPage(ctx.db, session.csrf));
     return true;
   }
   if (path === '/sign-ins') {
-    sendDocument(res, 200, signInsPage(ctx.db, session.csrf, session.id));
+    send(200, signInsPage(ctx.db, session.csrf, session.id, ctx.cfg.publicOrigin));
+    return true;
+  }
+  // Every page below shows tags or links to them; new summaries are read for theirs here.
+  if (explore) refreshTags(ctx.db);
+  if (path === '/tags') {
+    send(200, tagsPage(ctx.db, session.csrf));
+    return true;
+  }
+  if (path === '/graph') {
+    send(200, graphPage(ctx.db, params.get('work') === 'hide', session.csrf));
+    return true;
+  }
+  if (path.startsWith(TAG_PREFIX)) {
+    const id = parseTagId(path.slice(TAG_PREFIX.length));
+    const tag = shownTag(ctx.db, id);
+    if (tag === null) send(404, tagNotFoundPage(session.csrf));
+    // A tag shown as another leads there.
+    else if (tag.id !== id) redirectTo(res, `${TAG_PREFIX}${tag.id}`);
+    else send(200, tagPage(ctx.db, tag, session.csrf));
+    return true;
+  }
+  if (path === '/search') {
+    // The page has the search box itself, filled in and with its filters.
+    sendDocument(res, 200, withHomeNav(searchPage(ctx.db, parseSearchQuery(params), session.csrf, ctx.now())));
+    return true;
+  }
+  if (path.startsWith(SESSION_PREFIX)) {
+    const id = segmentAfter(SESSION_PREFIX, path);
+    const html = id === null ? null : sessionPage(ctx.db, id, parseAt(params), session.csrf);
+    if (html === null) send(404, sessionNotFoundPage(session.csrf));
+    else send(200, html);
     return true;
   }
   if (path.startsWith(PROJECT_PREFIX)) {
-    const key = projectKeyFrom(path);
+    const key = segmentAfter(PROJECT_PREFIX, path);
+    if (explore && key !== null) {
+      const address = projectAddress(ctx.db, key);
+      // An older name leads to the project it is shown under.
+      if (address !== null && address !== key) redirectTo(res, `${PROJECT_PREFIX}${encodeURIComponent(address)}`);
+      else if (address === null) send(404, projectNotFoundPage(session.csrf));
+      else {
+        const page = parseDecisions(params);
+        send(200, page === null ? projectHomePage(ctx.db, key, session.csrf) : decisionsPage(ctx.db, key, page, session.csrf));
+      }
+      return true;
+    }
     const html = key === null ? null : projectPage(ctx.db, key, session.csrf);
-    if (html === null) sendDocument(res, 404, projectNotFoundPage(session.csrf));
-    else sendDocument(res, 200, html);
+    if (html === null) send(404, projectNotFoundPage(session.csrf));
+    else send(200, html);
     return true;
   }
   return false;

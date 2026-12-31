@@ -6,9 +6,9 @@ import { ALL_ADAPTERS, type Adapter, type RawSession, type SessionFile } from '.
 import { AntigravityLlm, FallbackLlm, findAntigravity } from './antigravity-llm.js';
 import { ClaudeCodeLlm, findClaude } from './claude-llm.js';
 import {
-  DEFAULT_ANTIGRAVITY_SUMMARY_MODEL,
+  antigravityModelOf,
+  claudeModelOf,
   DEFAULT_SUMMARY_EFFORT,
-  DEFAULT_SUMMARY_MODEL,
   SUMMARY_CAP,
   loadConfig,
   loadPersonal,
@@ -21,6 +21,7 @@ import {
   type StateEntry,
 } from './config.js';
 import { discoverDocs, docId, readDoc } from './docs.js';
+import { discoverGemini, readGemini } from './gemini.js';
 import { prepareGitChecks } from './git-check.js';
 import { realRunner, type CommandRunner } from './git-facts.js';
 import { applyOverrides, checkoutFor, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
@@ -48,6 +49,11 @@ export interface SyncOptions {
    * Tests pass a fake.
    */
   llm?: Llm | null;
+  /**
+   * Only uploads the folders of notes: no session is read, no summary or page is written, and the hub is
+   * contacted only when a note changed. The run is not reported, so the hub's "last sync" stays about sessions.
+   */
+  docsOnly?: boolean;
   /** Lifts the cap on summaries written in this run. */
   all?: boolean;
   /** Called before each session or document that has to be read and possibly uploaded. */
@@ -111,13 +117,13 @@ interface Scan {
 }
 
 /** Discovers every session file and works out its project key, parsing as little as possible. */
-function scan(opts: Pick<SyncOptions, 'home' | 'hubDir' | 'adapters' | 'git' | 'exists'>): Scan {
+function scan(opts: Pick<SyncOptions, 'home' | 'hubDir' | 'adapters' | 'git' | 'exists' | 'docsOnly'>): Scan {
   const cfg = loadConfig(opts.hubDir);
   const entries = loadPersonal(opts.hubDir);
   const state = loadState(opts.hubDir);
   const fingerprint = settingsFingerprint(cfg, entries);
   const force = state.fingerprint !== fingerprint;
-  const adapters = opts.adapters ?? ALL_ADAPTERS;
+  const adapters = opts.docsOnly ? [] : (opts.adapters ?? ALL_ADAPTERS);
   const deps = { git: opts.git ?? realGit, exists: opts.exists ?? existsSync };
   const errors: string[] = [];
 
@@ -130,10 +136,12 @@ function scan(opts: Pick<SyncOptions, 'home' | 'hubDir' | 'adapters' | 'git' | '
     }
   }
   files.push(...discoverDocs(cfg.docs, errors));
+  if (!opts.docsOnly) files.push(...discoverGemini(opts.hubDir, errors));
   files.sort((a, b) => Number(a.parent !== null) - Number(b.parent !== null)); // main sessions first
 
   const bySource = new Map(adapters.map((a) => [a.source, a]));
-  const read = (file: SessionFile): RawSession => (file.source === 'doc' ? readDoc(file) : bySource.get(file.source)!.read(file));
+  const read = (file: SessionFile): RawSession =>
+    file.source === 'doc' ? readDoc(file) : file.source === 'gemini' ? readGemini(file) : bySource.get(file.source)!.read(file);
   const keyOf = new Map<string, string>();
   const items: Scanned[] = [];
 
@@ -224,27 +232,21 @@ interface Work {
   personal: Record<string, number>;
 }
 
-const ANTIGRAVITY_MODEL = /^(?:gemini-|gpt-)/i;
-
 /**
  * Builds the local summary writer from this computer's settings. Claude Code is the default; Antigravity
  * is used only when chosen with `hub summaries provider antigravity` (only it) or `auto` (as a fallback).
  */
 export function buildLlm(cfg: Config, home?: string): Llm | null {
   const effort = cfg.summaries?.effort ?? DEFAULT_SUMMARY_EFFORT;
-  const configuredModel = cfg.summaries?.model;
   const provider = cfg.summaries?.provider ?? 'claude-code';
-  const isAgyModel = configuredModel !== undefined && ANTIGRAVITY_MODEL.test(configuredModel);
 
   const makeAgy = (): Llm | null => {
     const cmd = findAntigravity(home);
-    const model = configuredModel && (provider === 'antigravity' || isAgyModel) ? configuredModel : DEFAULT_ANTIGRAVITY_SUMMARY_MODEL;
-    return cmd === null ? null : new AntigravityLlm({ model, effort, cmd, home });
+    return cmd === null ? null : new AntigravityLlm({ model: antigravityModelOf(cfg), effort, cmd, home });
   };
   const makeClaude = (): Llm | null => {
     const cmd = findClaude();
-    const model = configuredModel && !isAgyModel ? configuredModel : DEFAULT_SUMMARY_MODEL;
-    return cmd === null ? null : new ClaudeCodeLlm({ model, effort, cmd });
+    return cmd === null ? null : new ClaudeCodeLlm({ model: claudeModelOf(cfg), effort, cmd });
   };
 
   if (provider === 'antigravity') return makeAgy();
@@ -295,7 +297,7 @@ export async function runSync(opts: SyncOptions): Promise<SyncReport> {
     }
     remote = { url: s.cfg.server_url, token, fetchImpl: opts.fetchImpl, ...(opts.trigger ? { trigger: opts.trigger } : {}) };
   }
-  const llm: Llm | null = dryRun ? null : opts.llm !== undefined ? opts.llm : buildLlm(s.cfg, opts.home);
+  const llm: Llm | null = dryRun || opts.docsOnly ? null : opts.llm !== undefined ? opts.llm : buildLlm(s.cfg, opts.home);
   const budget = newBudget(opts.all);
 
   // Remember where each project is checked out, for the git check. Only a repo that resolves to the
@@ -430,7 +432,7 @@ export async function runSync(opts: SyncOptions): Promise<SyncReport> {
 
   // Ask the hub what it needs from this computer.
   let status: HubStatus | null = null;
-  if (!dryRun && !stopped) {
+  if (!dryRun && !stopped && !opts.docsOnly) {
     try {
       status = await getStatus(remote!);
     } catch {
@@ -551,7 +553,7 @@ export async function runSync(opts: SyncOptions): Promise<SyncReport> {
   // State pages come last, once this run's summaries are on the hub.
   /** Set once the pages step ran over every tracked project, so the hub may replace what it last heard from this computer. */
   let pagesChecked = false;
-  if (remote && !stopped && !opts.session) {
+  if (remote && !stopped && !opts.session && !opts.docsOnly) {
     const selected = s.cfg.tracked.filter((key) => !opts.project || projectMatches(opts.project, key));
     let needed: string[] | null = null;
     try {
@@ -618,7 +620,8 @@ export async function runSync(opts: SyncOptions): Promise<SyncReport> {
     report.deleted.push(gone.ref);
   }
 
-  if (!dryRun) {
+  if (opts.docsOnly && !dryRun) saveState(opts.hubDir, s.state);
+  else if (!dryRun) {
     // Keep forcing a full pass until one finishes cleanly.
     if (!opts.project && !opts.session && report.errors.length === 0) s.state.fingerprint = s.fingerprint;
     if (report.waiting.count > 0) s.state.last_waiting = { ...report.waiting, at: now().toISOString() };
