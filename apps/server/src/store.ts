@@ -15,7 +15,8 @@ export function splitPublicId(value: string): { source: string; id: string } | n
 }
 
 export function projectName(key: string): string {
-  if (key.startsWith('local:')) return key.slice('local:'.length);
+  const named = /^(?:local|notes):(.+)$/s.exec(key);
+  if (named) return named[1]!;
   return key.split('/').pop() || key;
 }
 

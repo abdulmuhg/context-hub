@@ -12,7 +12,7 @@ export interface DocFolder {
   path: string;
   /** Names the folder in document ids, so the same notes get the same id on every computer. */
   label: string;
-  /** File and folder names to leave out, at any depth. */
+  /** File and folder names to leave out, at any depth. A `*` stands for any run of characters. */
   exclude: string[];
 }
 

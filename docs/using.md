@@ -163,6 +163,43 @@ hub when its file is deleted or renamed. A missing folder removes nothing.
 The id is `doc:<project>#<label>/<path>`, the same on every computer, so the
 same notes synced from two machines stay one document.
 
+A `*` in `--exclude` stands for any run of characters, so
+`--exclude "*-transcript.md"` leaves out every file whose name ends that way.
+Keep the quotes, or your shell may expand the `*` itself.
+
+Notes that belong to no repo, such as meeting notes, can have a project of
+their own: name it `notes:<name>`. It holds only notes. No session is ever filed
+under such a name, so it is tracked for you.
+
+#### Upload notes on a timer
+
+```bash
+hub docs auto on        # upload changed notes every 15 minutes
+hub docs auto status    # is it on, and what did the last run do
+hub docs auto off
+```
+
+This uploads your document folders and nothing else: it reads no sessions,
+writes no summaries, and contacts the hub only when a note changed. It is off
+until you turn it on, and separate from `hub auto`. It uses the same scheduler
+as the [heartbeat](#sync-automatically-claude-code--antigravity) and logs to
+`~/.context-hub/docs-auto.log`. On a Windows laptop, Task Scheduler runs it
+only while plugged in.
+
+For example, a meeting app that saves each note as a Markdown file, with the
+full transcript beside it in `<note>-transcript.md`:
+
+```bash
+hub docs add <folder> --project notes:meetings --as mac --exclude "*-transcript.md"
+hub docs auto on
+```
+
+On a second computer use another label (`--as pc`), so two notes with the same
+name stay two documents. If the app writes the transcript into the note itself,
+`--exclude` cannot take it out, so look at one saved file first. Before anything
+goes up, `hub sync --dry-run --project notes:meetings` counts the documents that
+would.
+
 Documents are not summarised. Assistants see them listed in `get_project`,
 find them with `search` (source `doc`), and read them whole with
 `get_session`. Secrets and personal data are stripped exactly as for sessions.

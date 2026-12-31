@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { heartbeatOff, heartbeatOn, heartbeatScheduled, type ScheduleEnv, type ScheduleRunner } from '../src/schedule.js';
+import { docsTimerOff, docsTimerOn, docsTimerScheduled, heartbeatOff, heartbeatOn, heartbeatScheduled, type ScheduleEnv, type ScheduleRunner } from '../src/schedule.js';
 import { tempDir } from './helpers.js';
 
 interface Call {
@@ -124,5 +124,32 @@ describe('the hourly heartbeat on macOS', () => {
     heartbeatOn(os.env, 'node', 'hub.mjs');
     expect(heartbeatOff(os.env)).toBe(true);
     expect(heartbeatScheduled(os.env)).toBe(false);
+  });
+});
+
+describe('the notes timer beside the heartbeat', () => {
+  it('on Windows is a task and a script of its own', () => {
+    const os = fakeOs('win32');
+    heartbeatOn(os.env, 'node.exe', 'hub.mjs');
+    docsTimerOn(os.env, 'node.exe', 'hub.mjs');
+    const script = join(os.env.hubDir, 'docs.vbs');
+    expect(readFileSync(script, 'utf8')).toBe('CreateObject("WScript.Shell").Run """node.exe"" ""hub.mjs"" docs auto run", 0, False\r\n');
+    expect(os.calls.at(-1)!.args).toEqual(['/Create', '/F', '/SC', 'MINUTE', '/MO', '15', '/TN', 'context-hub docs', '/TR', `wscript.exe //B "${script}"`]);
+    docsTimerOff(os.env);
+    expect(os.calls.at(-1)!.args).toEqual(['/Delete', '/F', '/TN', 'context-hub docs']);
+    expect(existsSync(script)).toBe(false);
+    expect(existsSync(join(os.env.hubDir, 'heartbeat.vbs'))).toBe(true);
+  });
+
+  it('on macOS is an agent of its own', () => {
+    const os = fakeOs('darwin');
+    heartbeatOn(os.env, 'node', 'hub.mjs');
+    docsTimerOn(os.env, 'node', 'hub.mjs');
+    const text = readFileSync(join(os.env.home, 'Library', 'LaunchAgents', 'dev.context-hub.docs.plist'), 'utf8');
+    expect(text).toContain('<string>hub.mjs</string><string>docs</string><string>auto</string><string>run</string></array>');
+    expect(text).toContain('<key>StartInterval</key><integer>900</integer>');
+    expect(docsTimerOff(os.env)).toBe(true);
+    expect(docsTimerScheduled(os.env)).toBe(false);
+    expect(heartbeatScheduled(os.env)).toBe(true);
   });
 });
