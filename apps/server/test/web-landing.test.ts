@@ -107,6 +107,8 @@ describe('the landing page', () => {
     expect(parseSwitch('LANDING', '')).toBe(false);
     expect(parseSwitch('LANDING', 'off')).toBe(false);
     expect(parseSwitch('LANDING', 'on')).toBe(true);
+    expect(parseSwitch('HOME_GRAPH', '', true)).toBe(true);
+    expect(parseSwitch('HOME_GRAPH', 'off', true)).toBe(false);
     expect(() => parseSwitch('LANDING', 'yes')).toThrow(/LANDING must be on or off/);
   });
 });

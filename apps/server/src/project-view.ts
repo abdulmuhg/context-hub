@@ -1,7 +1,7 @@
 import type { Db } from './db.js';
 import { getDigest, getProjectState } from './digest-store.js';
-import type { ProjectMember } from './project-merges.js';
-import { documentPath, publicId, type DocumentSummary, type ProjectStateView } from './store.js';
+import { mergedInto, type ProjectMember } from './project-merges.js';
+import { documentPath, isScratch, projectName, publicId, type DocumentSummary, type ProjectStateView } from './store.js';
 
 /** A line of a session's digest, with the session and the message it came from. */
 export interface LoggedItem {
@@ -71,6 +71,39 @@ export function familyDocuments(db: Db, members: ProjectMember[], limit: number)
 
 export const lastSynced = (db: Db, members: ProjectMember[]): string =>
   (db.prepare(`SELECT MAX(synced_at) AS t FROM sessions WHERE project_id IN (${marks(members)})`).get(...ids(members)) as { t: string }).t;
+
+/** Uploads this close together are taken as one sync, which sends its projects in no useful order. */
+const ONE_SYNC_MS = 10 * 60_000;
+
+export interface SyncedProject {
+  key: string;
+  name: string;
+  synced_at: string;
+}
+
+/**
+ * The project the last sync was about: of those it brought sessions or notes for, the one last
+ * worked on. Documents don't count, since a timer uploads them. Scratch folders don't either.
+ */
+export function lastSyncedProject(db: Db): SyncedProject | null {
+  const merged = mergedInto(db);
+  const rows = (
+    db
+      .prepare(
+        `SELECT p.key, MAX(s.synced_at) AS synced_at, COALESCE(MAX(s.last_activity_at), '') AS active
+         FROM sessions s JOIN projects p ON p.id = s.project_id
+         WHERE s.parent IS NULL AND s.source <> 'doc' GROUP BY p.id`,
+      )
+      .all() as { key: string; synced_at: string; active: string }[]
+  )
+    .map((r) => ({ ...r, key: merged.get(r.key) ?? r.key }))
+    .filter((r) => !isScratch(r.key));
+  const newest = Math.max(...rows.map((r) => Date.parse(r.synced_at)));
+  const last = rows
+    .filter((r) => newest - Date.parse(r.synced_at) <= ONE_SYNC_MS)
+    .sort((a, b) => b.active.localeCompare(a.active) || b.synced_at.localeCompare(a.synced_at) || a.key.localeCompare(b.key))[0];
+  return last === undefined ? null : { key: last.key, name: projectName(last.key), synced_at: last.synced_at };
+}
 
 /** Every decision or open item the sessions' digests hold, newest session first. */
 export function familyLog(

@@ -54,6 +54,8 @@ export interface WebConfig {
   landing: boolean;
   /** Search and readable sessions in the dashboard (EXPLORE=on). Off by default. */
   explore?: boolean;
+  /** The graph on the home page, which EXPLORE=on opens on (HOME_GRAPH=off takes it away). */
+  homeGraph?: boolean;
   /** The address the privacy page gives for removal requests (PRIVACY_CONTACT). Left out, the page says to ask the hub's owner. */
   privacyContact?: string;
   /** Server-side PostHog pageviews; main.ts leaves it out when POSTHOG_KEY is unset. */
@@ -108,10 +110,11 @@ function segmentAfter(prefix: string, path: string): string | null {
 /** The POST forms the dashboard owns. `/sign-ins/disconnect` is Task 8's; it is listed so no POST path is ambiguous. */
 const ACTIONS = new Set(['/logout', '/sign-ins/disconnect', '/sign-ins/code', '/sign-ins/mark', '/sign-ins/rename']);
 
-/** An on/off setting such as LANDING: unset, empty or `off` is off, `on` is on, anything else is a mistake worth stopping for. */
-export function parseSwitch(name: string, raw: string | undefined): boolean {
+/** An on/off setting such as LANDING: `on` is on, `off` is off, unset or empty is `unset`, anything else is a mistake worth stopping for. */
+export function parseSwitch(name: string, raw: string | undefined, unset = false): boolean {
   const v = raw?.trim().toLowerCase() ?? '';
-  if (v === '' || v === 'off') return false;
+  if (v === '') return unset;
+  if (v === 'off') return false;
   if (v === 'on') return true;
   throw new Error(`${name} must be on or off`);
 }
