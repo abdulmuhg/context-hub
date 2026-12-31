@@ -318,7 +318,7 @@ export function projectOptions(projects: string[], selected: string | null, none
 }
 
 /** The chips and the project picker above a feed. `base` is the page they point at. */
-function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string[]): string {
+function feedFilters(base: FeedPath | '/activity', q: ActivityQuery, projects: string[]): string {
   const href = (direction: Direction | null): string => {
     const p = new URLSearchParams();
     if (direction !== null) p.set('direction', direction);
@@ -480,8 +480,11 @@ function waitlistPanel(db: Db): string {
 /** How many feed lines the Feed shows before the link to the full Activity log. */
 const FEED_ROWS = 25;
 
-/** The Feed (home page): the latest activity grouped by day, and the side panel. */
-export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, q: ActivityQuery = DEFAULT_QUERY): string {
+/** Where the Feed lives: it is the home page until EXPLORE=on brings another. */
+type FeedPath = '/' | '/sync';
+
+/** The Feed: the latest activity grouped by day, and the side panel. */
+export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, q: ActivityQuery = DEFAULT_QUERY, base: FeedPath = '/'): string {
   const health = computeHealth(db, cfg, now);
   const projects = activityProjects(db);
   const query = q.project !== null && !projects.includes(q.project) ? { ...q, project: null } : q;
@@ -517,13 +520,13 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
       : `<p class="footnote">Running <code>${escapeHtml(cfg.imageTag)}</code> · started ${timeTag(cfg.startedAt, 'inline')}</p>`;
   const older = activityHref('/activity', query, 1);
   return pageShell({
-    title: 'Feed',
+    title: base === '/' ? 'Feed' : 'Sync',
     active: 'feed',
     csrf,
     body:
-      `<h1 class="sr">Feed</h1>` +
+      `<h1 class="sr">${base === '/' ? 'Feed' : 'Sync'}</h1>` +
       `<div class="workbench">` +
-      `<section class="card feed-card"><div class="feed-head"><h2>Activity</h2>${feedFilters('/', query, projects)}</div>` +
+      `<section class="card feed-card"><div class="feed-head"><h2>Activity</h2>${feedFilters(base, query, projects)}</div>` +
       activityChart(dailyActivity(db, now, CHART_DAYS, query.project ?? undefined), query.project) +
       feedList(rows) +
       `<p class="feed-foot"><a href="${escapeHtml(older)}">See all activity</a></p></section>` +
