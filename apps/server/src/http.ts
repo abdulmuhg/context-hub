@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { isTrigger, stripSecrets, TRIGGER_HEADER, type DigestBody, type HashedSession, type Trigger, type UploadDigest } from '@context-hub/core';
 import { forgetActivityForProject, forgetActivityForSession, logActivitySafe, recordSyncRun, recordUploader, type PageLeft } from './activity.js';
@@ -179,6 +179,8 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
   const logger = deps.logger ?? sharedLogger;
   const version = deps.version ?? process.env.APP_VERSION ?? 'dev';
   const log = deps.log ?? lineSink(logger);
+  const bundle = deps.client?.bundle ?? null;
+  const bundleSha256 = bundle === null ? null : createHash('sha256').update(bundle).digest('hex');
 
   const challenge = (res: ServerResponse, presented: boolean): void => {
     if (!deps.oauth) return;
@@ -248,7 +250,7 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
             ? installScript(publicUrl)
             : path === '/install.ps1'
               ? installScriptPs1(publicUrl)
-              : (deps.client?.bundle ?? null);
+              : bundle;
       if (text === null) return send(res, 404, { error: 'Not found' });
       const type =
         path === '/install' ? 'text/x-shellscript; charset=utf-8' : path === '/install.ps1' ? 'text/plain; charset=utf-8' : 'text/javascript; charset=utf-8';
@@ -257,6 +259,8 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
         'Content-Length': Buffer.byteLength(text),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
+        // How an installed hub command tells that a newer one is served. Not an ETag, which a proxy may rewrite when it compresses.
+        ...(path === '/hub.mjs' && bundleSha256 !== null ? { 'X-Hub-Sha256': bundleSha256 } : {}),
       });
       return void res.end(method === 'HEAD' ? undefined : text);
     }

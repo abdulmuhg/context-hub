@@ -7,11 +7,13 @@ import {
   antigravityAutoOff,
   antigravityAutoOn,
   antigravityAutoStatus,
+  appendLog,
   autoOff,
   autoOn,
   autoStatus,
   hookCommand,
   lastDocsRun,
+  lastLogLine,
   runAutoChild,
   runDocsTimer,
 } from './auto.js';
@@ -42,6 +44,7 @@ import { NO_CHECKOUT } from './git-check.js';
 import type { CommandRunner } from './git-facts.js';
 import { applyOverrides, NOTES_PREFIX, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
 import { buildLlm, listProjects, runSync, type ProjectRow, type SyncProgress, type SyncReport } from './sync.js';
+import { updateHub, type UpdateResult } from './update.js';
 import { deleteRemote, exchangeDeviceCode, getStatus, requestConnectCode, sendHeartbeat, type Remote } from './upload.js';
 import {
   DOCS_MINUTES,
@@ -107,6 +110,11 @@ function spawnAutoChild(io: Io): void {
   child.unref();
 }
 
+/** A session that ended while this command held the sync lock left its sync to whoever held it. */
+function startMissedSync(io: Io): void {
+  if (existsSync(join(io.hubDir, RERUN_FILE)) && !existsSync(join(io.hubDir, LOCK_FILE))) spawnAutoChild(io);
+}
+
 const USAGE = `Usage: hub <command>
 
   login [--url URL] [--name NAME]      connect this computer with a code from the dashboard
@@ -132,7 +140,8 @@ Advanced:
   resummarize [<project>] [--all] [--model-not ID]   rewrite older summaries with this computer's model
   forget <project> | forget --session <source>:<id>
   status                               ask the server for its status
-  ping                                 tell the hub this computer is on (what the hourly heartbeat runs)
+  ping                                 tell the hub this computer is on, and update hub (what the hourly heartbeat runs)
+  update [on | off | status]           update hub now, or choose whether the heartbeat does it (default on)
   connect                              get a one-time code to sign claude.ai in to the hub
   install-commands [--dir PATH]        write Claude Code commands and Antigravity skills
   personal add <label> | list | remove <label> | level <card|list|label> <level>
@@ -453,8 +462,7 @@ async function docsAutoCase(io: Io, sub: string | undefined): Promise<number> {
   // What the timer itself runs.
   if (sub === 'run') {
     await runDocsTimer({ ...scanOpts(io), fetchImpl: io.fetchImpl, ...(io.now ? { now: io.now } : {}) });
-    // A session that ended meanwhile found the lock taken and left its sync to whoever held it.
-    if (existsSync(join(io.hubDir, RERUN_FILE)) && !existsSync(join(io.hubDir, LOCK_FILE))) spawnAutoChild(io);
+    startMissedSync(io);
     return 0;
   }
   throw new Fail('Usage: hub docs auto on | off | status');
@@ -613,6 +621,60 @@ function autoCase(io: Io, sub: string | undefined): number {
     return 0;
   }
   throw new Fail('Usage: hub auto on | off | status');
+}
+
+const updateLog = (io: Io): string => join(io.hubDir, 'update.log');
+const updateFailed = (io: Io): boolean => /^\S+ error /.test(lastLogLine(updateLog(io)) ?? '');
+
+/** Updates the hub command and logs the outcome when there is one to tell. Throws what went wrong. */
+async function updateAndLog(io: Io): Promise<UpdateResult> {
+  const now = io.now ?? (() => new Date());
+  const { url } = remote(io);
+  let result: UpdateResult;
+  try {
+    result = await updateHub({
+      home: io.home,
+      hubDir: io.hubDir,
+      serverUrl: url,
+      bundlePath: bundleOf(io),
+      nodePath: io.execPath ?? process.execPath,
+      fetchImpl: io.fetchImpl,
+      now,
+    });
+  } catch (e) {
+    appendLog(updateLog(io), `${now().toISOString()} error ${(e as Error).message}`);
+    throw e;
+  }
+  if (result.status === 'updated') {
+    appendLog(updateLog(io), `${now().toISOString()} ok updated to ${result.version}${result.warning ? `, but ${result.warning}` : ''}`);
+    startMissedSync(io);
+  } else if (result.status === 'current' && updateFailed(io)) {
+    appendLog(updateLog(io), `${now().toISOString()} ok already current`);
+  }
+  return result;
+}
+
+async function updateCase(io: Io, sub: string | undefined): Promise<number> {
+  if (sub === undefined) {
+    const result = await updateAndLog(io);
+    if (result.status === 'skipped') throw new Fail(result.reason);
+    io.out(marked(io, '✓', result.status === 'current' ? 'hub is already the version your hub serves.' : `Updated hub to ${result.version}.`));
+    if (result.status === 'updated' && result.warning) io.err(marked(io, '!', `Updated, but ${result.warning}`));
+    return 0;
+  }
+  if (sub === 'on' || sub === 'off') {
+    update(io, (cfg) => {
+      cfg.auto_update = sub === 'on';
+    });
+  } else if (sub !== 'status') throw new Fail('Usage: hub update [on | off | status]');
+  if (loadConfig(io.hubDir).auto_update === false) io.out('Automatic updates are off.');
+  else if (heartbeatScheduled(scheduleEnv(io))) io.out('Automatic updates are on, checked every hour with the heartbeat.');
+  else io.out('Automatic updates wait for the hourly heartbeat, which is off. Turn it on with: hub auto on');
+  if (sub === 'status') {
+    const last = lastLogLine(updateLog(io));
+    io.out(last ? `Last update: ${last}` : 'No update yet.');
+  }
+  return 0;
 }
 
 async function offerNewProjects(io: Io): Promise<void> {
@@ -846,8 +908,19 @@ async function dispatch(argv: string[], io: Io): Promise<number> {
     case 'ping': {
       await sendHeartbeat(remote(io));
       io.out('The hub knows this computer is on.');
+      if (loadConfig(io.hubDir).auto_update !== false) {
+        try {
+          const result = await updateAndLog(io);
+          if (result.status === 'updated') io.out(`Updated hub to ${result.version}.`);
+        } catch (e) {
+          // The heartbeat got through, which is what this command answers for; doctor shows the failed update.
+          io.err(`Couldn't update hub: ${friendlyMessage(e, io.hubDir)}`);
+        }
+      }
       return 0;
     }
+    case 'update':
+      return updateCase(io, rest[0]);
     case 'resummarize': {
       const { values, positionals } = parseArgs({
         args: rest,
@@ -1006,7 +1079,12 @@ async function doctorCase(io: Io): Promise<number> {
   const cfg = loadConfig(io.hubDir);
   const token = loadToken(io.hubDir);
 
-  add('✓', 'hub command', bundleOf(io));
+  add('✓', 'hub command', `${HUB_VERSION}, ${bundleOf(io)}`);
+  const lastUpdate = lastLogLine(updateLog(io));
+  if (cfg.auto_update === false) add('–', 'Updates', 'automatic updates off. Update with: hub update');
+  else if (updateFailed(io)) add('!', 'Updates', `the last one failed: ${lastUpdate}. Try: hub update`);
+  else if (!heartbeatScheduled(scheduleEnv(io))) add('–', 'Updates', 'not automatic without the hourly heartbeat. Turn on with: hub auto on');
+  else add('✓', 'Updates', lastUpdate ? `automatic, last: ${lastUpdate}` : 'automatic');
   let hubWritesSummaries = false;
 
   // Uploading: where to, and whether the hub accepts this computer.
