@@ -469,6 +469,17 @@ a.tag:hover { color: var(--ink); }
 .names .merge { margin: 12px 0; }
 h1.wrap { overflow-wrap: anywhere; }
 .merge { margin: 0; }
+
+/* The home page (EXPLORE=on): a larger search box, then projects beside loose ends. */
+.home-search .searchbar { margin: 24px 0; }
+.home-search .searchbar input[type="search"], .home-search .searchbar > button { min-height: 52px; font-size: 16px; }
+.home { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.home > .card { margin: 0; }
+.home-alert { margin: 0 0 16px; }
+.home-alert a { color: var(--danger); }
+.clamp, .home .loose li { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.loose ul { list-style: none; padding: 0; margin: 4px 0 0; }
+.loose li + li { margin-top: 6px; }
 .ticks { list-style: none; padding: 0; margin: 0 0 12px; columns: 220px; }
 .ticks li { break-inside: avoid; overflow-wrap: anywhere; }
 .ticks label { display: block; padding: 4px 0; font-weight: 400; }
@@ -579,7 +590,7 @@ details.revoked-list[open] summary { margin-bottom: 8px; }
   .rail { display: contents; }
   .rail .notifications { order: -1; }
   .workbench > * { margin: 0; }
-  .map, .results, .with-graph { grid-template-columns: minmax(0, 1fr); }
+  .map, .results, .with-graph, .home { grid-template-columns: minmax(0, 1fr); }
   .map-side { max-height: none; }
   .results > aside { order: -1; margin: 0; }
   .workbench { gap: 16px; }
