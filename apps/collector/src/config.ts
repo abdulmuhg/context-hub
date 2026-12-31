@@ -46,6 +46,8 @@ export interface Config {
   label?: string;
   /** The version of hub that last ran `hub setup`, so the next run can say "updated from X". */
   setup_version?: string;
+  /** False turns off the hourly update of the hub command. Left out means on. */
+  auto_update?: boolean;
 }
 
 export const DEFAULT_SUMMARY_MODEL = 'claude-haiku-5-5';

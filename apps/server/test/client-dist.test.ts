@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -60,7 +61,10 @@ describe('GET /install and /hub.mjs', () => {
     expect(res.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(await res.text()).toBe('console.log("hub")');
+    const sha = createHash('sha256').update(await res.bytes()).digest('hex');
+    expect(res.headers.get('x-hub-sha256')).toBe(sha);
+    const head = await fetch(url + '/hub.mjs', { method: 'HEAD' });
+    expect(head.headers.get('x-hub-sha256')).toBe(sha);
     await close!();
     const none = await serve({ web: web(HUB), client: { bundle: null } });
     expect((await fetch(none + '/hub.mjs')).status).toBe(404);

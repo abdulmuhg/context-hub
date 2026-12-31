@@ -85,10 +85,24 @@ is now true, and asks which of the projects found on this computer to upload.
 It then runs the first sync while you watch. Every change it makes to your
 `PATH` or to `~/.claude/settings.json` appears in the checklist.
 
-Paste the line again, with a fresh code, to update or repair a computer: it
-keeps the login and the settings you changed, and retires the computer's old
-token. A line without a code (`curl … | sh`) updates and checks without logging
-in again.
+Paste the line again, with a fresh code, to repair a computer: it keeps the
+login and the settings you changed, and retires the computer's old token. A
+line without a code (`curl … | sh`) updates and checks without logging in again.
+
+**Updates are automatic.** The hourly heartbeat (part of `hub auto on`) asks
+your hub which `hub` it serves. When that differs from the one installed, it is
+downloaded, checked against the hub's checksum, started once, and only then put
+in place, together with its slash commands and skills. If a step fails, the old
+version stays and `hub doctor` says so. An update waits while a sync is
+running, and each one is a line in `~/.context-hub/update.log`.
+
+- `hub update` updates now; `hub update status` shows the setting and the last update.
+- `hub update off` stops the automatic updates, `hub update on` brings them back.
+
+This means every connected computer runs what your hub server hands out, so
+whoever controls that server controls the `hub` command on them. The checksum
+catches a broken download, not a hub that was taken over. Updates are refused
+from an address without `https` (except on the same computer).
 
 If you would rather type it yourself, `hub login` still works: it asks for the
 hub address, a name for the computer and the code.

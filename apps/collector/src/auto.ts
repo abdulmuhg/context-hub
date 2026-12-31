@@ -245,8 +245,13 @@ export function antigravityAutoStatus(hooksPath: string, logPath: string): { on:
   return { on, lastLine: readLines(logPath).at(-1) ?? null };
 }
 
+/** The last line of a log, or null when nothing was logged yet. */
+export function lastLogLine(path: string): string | null {
+  return readLines(path).at(-1) ?? null;
+}
+
 /** Adds one line to a log that keeps the last LOG_KEEP. */
-function appendLog(path: string, line: string): void {
+export function appendLog(path: string, line: string): void {
   writeFileSync(path, [...readLines(path), line.replace(/\r?\n/g, ' ')].slice(-LOG_KEEP).join('\n') + '\n');
 }
 
@@ -254,7 +259,7 @@ const docsLog = (hubDir: string): string => join(hubDir, 'docs-auto.log');
 
 /** What the last run of the notes timer did, for `hub docs auto status`. */
 export function lastDocsRun(hubDir: string): string | null {
-  return readLines(docsLog(hubDir)).at(-1) ?? null;
+  return lastLogLine(docsLog(hubDir));
 }
 
 /**

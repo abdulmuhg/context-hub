@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { isTrigger, stripSecrets, TRIGGER_HEADER, type DigestBody, type HashedSession, type Trigger, type UploadDigest } from '@context-hub/core';
 import { forgetActivityForProject, forgetActivityForSession, logActivitySafe, recordSyncRun, recordUploader, type PageLeft } from './activity.js';
@@ -257,6 +257,8 @@ export function createHandler(deps: AppDeps): (req: IncomingMessage, res: Server
         'Content-Length': Buffer.byteLength(text),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
+        // How an installed hub command tells that a newer one is served. Not an ETag, which a proxy may rewrite when it compresses.
+        ...(path === '/hub.mjs' ? { 'X-Hub-Sha256': createHash('sha256').update(text).digest('hex') } : {}),
       });
       return void res.end(method === 'HEAD' ? undefined : text);
     }
