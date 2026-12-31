@@ -554,6 +554,51 @@ describe('runSync: documents', () => {
     await runSync(opts());
     expect(sent.filter((r) => r.method === 'DELETE').map((r) => r.url)).toEqual([docUrl('tickets/T-1.md')]);
   });
+
+  describe('with docsOnly', () => {
+    const notesOnly = () => runSync(opts({ docsOnly: true }));
+
+    it('uploads the notes and leaves the sessions for the next full sync, which still summarizes them', async () => {
+      track(KEY_A);
+      withDocs();
+      const report = await notesOnly();
+      expect(sent.map((r) => r.url).sort()).toEqual([docUrl('INDEX.md'), docUrl('tickets/T-1.md')]);
+      expect(report.waiting.count).toBe(0);
+      expect(llm.calls).toHaveLength(0);
+      const full = await runSync(opts());
+      expect(full.summarized.length).toBeGreaterThan(0);
+    });
+
+    it('does not contact the hub when no note changed', async () => {
+      track(KEY_A);
+      withDocs();
+      await notesOnly();
+      const offline = await runSync(opts({ docsOnly: true, fetchImpl: async () => Promise.reject(new Error('offline')) }));
+      expect(offline.errors).toEqual([]);
+      expect(offline.unchanged).toBe(2);
+      expect(reports).toEqual([]);
+    });
+
+    it('removes a note whose file is gone', async () => {
+      track(KEY_A);
+      withDocs();
+      await notesOnly();
+      sent = [];
+      rmSync(join(notes, 'INDEX.md'));
+      await notesOnly();
+      expect(sent.map((r) => [r.method, r.url])).toEqual([['DELETE', docUrl('INDEX.md')]]);
+    });
+
+    it('keeps what the last full sync left waiting', async () => {
+      track(KEY_A);
+      withDocs();
+      await runSync(opts({ llm: null }));
+      const waiting = loadState(hub).last_waiting;
+      expect(waiting?.count).toBeGreaterThan(0);
+      await notesOnly();
+      expect(loadState(hub).last_waiting).toEqual(waiting);
+    });
+  });
 });
 
 describe('runSync: summaries', () => {

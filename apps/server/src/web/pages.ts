@@ -1,9 +1,10 @@
 import { activityProjects, countActivity, dailyActivity, listActivity, type Action, type ActivityDay, type ActivityRow, type Direction } from '../activity.js';
 import { installLines } from '../client-dist.js';
 import type { Db } from '../db.js';
+import { listMergedProjects, type MergedProject } from '../project-merges.js';
 import type { HubScope } from '../oauth/config.js';
 import { GRANT_LABEL_MAX, listGrants, type CodePurpose, type GrantRow } from '../oauth/store.js';
-import { getProject, listProjects, projectName, projectSessionsByDay, resolveProject, staleProjectKeys } from '../store.js';
+import { getProject, isScratch, listProjects, projectName, projectSessionsByDay, resolveProject, staleProjectKeys } from '../store.js';
 import { listTokens } from '../tokens.js';
 import { dailySpend, formatUsd } from '../usage.js';
 import { computeHealth, listComputers, type ComputerView, type Health, type Problem } from './health.js';
@@ -290,8 +291,34 @@ function projectHint(key: string): string {
   return parts.length > 1 ? parts[parts.length - 2]! : key;
 }
 
+/** The options of a project picker: recent ones first, then the rest by name, scratch folders last. */
+export function projectOptions(projects: string[], selected: string | null, none = 'Any project'): string {
+  const option = (k: string): string => {
+    const hint = sameName.has(projectName(k)) ? projectHint(k) : '';
+    return (
+      `<option value="${escapeHtml(k)}"${hint === '' ? '' : ` data-hint="${escapeHtml(hint)}"`}${k === selected ? ' selected' : ''}>` +
+      `${escapeHtml(projectName(k))}${hint === '' ? '' : ` (${escapeHtml(hint)})`}</option>`
+    );
+  };
+  const group = (label: string, keys: string[]): string =>
+    keys.length === 0 ? '' : `<optgroup label="${label}">${keys.map(option).join('')}</optgroup>`;
+  const named = new Map<string, number>();
+  for (const k of projects) named.set(projectName(k), (named.get(projectName(k)) ?? 0) + 1);
+  const sameName = new Set([...named].filter(([, n]) => n > 1).map(([name]) => name));
+  const scratch = projects.filter(isScratch);
+  const kept = projects.filter((k) => !isScratch(k));
+  const recent = kept.slice(0, RECENT_PROJECTS);
+  const rest = kept.slice(RECENT_PROJECTS).sort((a, b) => projectName(a).localeCompare(projectName(b)));
+  return (
+    `<option value="">${none}</option>` +
+    group('Recent', recent) +
+    group('All projects', rest) +
+    group('Scratch', scratch)
+  );
+}
+
 /** The chips and the project picker above a feed. `base` is the page they point at. */
-function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string[]): string {
+function feedFilters(base: FeedPath | '/activity', q: ActivityQuery, projects: string[]): string {
   const href = (direction: Direction | null): string => {
     const p = new URLSearchParams();
     if (direction !== null) p.set('direction', direction);
@@ -302,32 +329,11 @@ function feedFilters(base: '/' | '/activity', q: ActivityQuery, projects: string
   const chips = ([[null, 'All'], ['in', 'Saved'], ['out', 'Read']] as const)
     .map(([d, label]) => `<a href="${escapeHtml(href(d))}"${d === q.direction ? ' aria-current="page"' : ''}>${label}</a>`)
     .join('');
-  const option = (k: string): string => {
-    const hint = sameName.has(projectName(k)) ? projectHint(k) : '';
-    return (
-      `<option value="${escapeHtml(k)}"${hint === '' ? '' : ` data-hint="${escapeHtml(hint)}"`}${k === q.project ? ' selected' : ''}>` +
-      `${escapeHtml(projectName(k))}${hint === '' ? '' : ` (${escapeHtml(hint)})`}</option>`
-    );
-  };
-  const group = (label: string, keys: string[]): string =>
-    keys.length === 0 ? '' : `<optgroup label="${label}">${keys.map(option).join('')}</optgroup>`;
-  const named = new Map<string, number>();
-  for (const k of projects) named.set(projectName(k), (named.get(projectName(k)) ?? 0) + 1);
-  const sameName = new Set([...named].filter(([, n]) => n > 1).map(([name]) => name));
-  const scratch = projects.filter((k) => projectName(k).startsWith('scratch-'));
-  const kept = projects.filter((k) => !projectName(k).startsWith('scratch-'));
-  const recent = kept.slice(0, RECENT_PROJECTS);
-  const rest = kept.slice(RECENT_PROJECTS).sort((a, b) => projectName(a).localeCompare(projectName(b)));
-  const options =
-    `<option value="">Any project</option>` +
-    group('Recent', recent) +
-    group('All projects', rest) +
-    group('Scratch', scratch);
   return (
     `<div class="feed-filters"><nav class="chips" aria-label="Filter by direction">${chips}</nav>` +
     `<form method="get" action="${base}" class="project-pick" data-autosubmit>` +
     (q.direction === null ? '' : `<input type="hidden" name="direction" value="${q.direction}">`) +
-    `<label class="sr" for="feed-project">Project</label><select id="feed-project" name="project" data-picker>${options}</select>` +
+    `<label class="sr" for="feed-project">Project</label><select id="feed-project" name="project" data-picker>${projectOptions(projects, q.project)}</select>` +
     `<button type="submit" class="nojs">Show</button></form></div>`
   );
 }
@@ -474,8 +480,11 @@ function waitlistPanel(db: Db): string {
 /** How many feed lines the Feed shows before the link to the full Activity log. */
 const FEED_ROWS = 25;
 
-/** The Feed (home page): the latest activity grouped by day, and the side panel. */
-export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, q: ActivityQuery = DEFAULT_QUERY): string {
+/** Where the Feed lives: it is the home page until EXPLORE=on brings another. */
+type FeedPath = '/' | '/sync';
+
+/** The Feed: the latest activity grouped by day, and the side panel. */
+export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, q: ActivityQuery = DEFAULT_QUERY, base: FeedPath = '/'): string {
   const health = computeHealth(db, cfg, now);
   const projects = activityProjects(db);
   const query = q.project !== null && !projects.includes(q.project) ? { ...q, project: null } : q;
@@ -511,13 +520,13 @@ export function overviewPage(db: Db, cfg: WebConfig, now: string, csrf: string, 
       : `<p class="footnote">Running <code>${escapeHtml(cfg.imageTag)}</code> · started ${timeTag(cfg.startedAt, 'inline')}</p>`;
   const older = activityHref('/activity', query, 1);
   return pageShell({
-    title: 'Feed',
+    title: base === '/' ? 'Feed' : 'Sync',
     active: 'feed',
     csrf,
     body:
-      `<h1 class="sr">Feed</h1>` +
+      `<h1 class="sr">${base === '/' ? 'Feed' : 'Sync'}</h1>` +
       `<div class="workbench">` +
-      `<section class="card feed-card"><div class="feed-head"><h2>Activity</h2>${feedFilters('/', query, projects)}</div>` +
+      `<section class="card feed-card"><div class="feed-head"><h2>Activity</h2>${feedFilters(base, query, projects)}</div>` +
       activityChart(dailyActivity(db, now, CHART_DAYS, query.project ?? undefined), query.project) +
       feedList(rows) +
       `<p class="feed-foot"><a href="${escapeHtml(older)}">See all activity</a></p></section>` +
@@ -604,39 +613,48 @@ export function activityPage(db: Db, q: ActivityQuery, csrf: string): string {
 const SPARK_DAYS = 14;
 
 /** The Projects page (spec 3.4): one line per project with its last 14 days, linking to its briefing. */
-export function projectsPage(db: Db, csrf: string, now: string): string {
-  const projects = listProjects(db);
+export function projectsPage(db: Db, csrf: string, now: string, explore = false): string {
+  const projects: MergedProject[] = explore ? listMergedProjects(db) : listProjects(db).map((p) => ({ ...p, older: [] }));
   const series = projectSessionsByDay(db, now, SPARK_DAYS);
   const stale = staleProjectKeys(db);
   const empty = new Array<number>(SPARK_DAYS).fill(0);
+  const table = (list: MergedProject[]): string =>
+    `<div class="table-wrap"><table class="projects"><thead><tr><th>Project</th><th class="spark-col">Last ${SPARK_DAYS} days</th>` +
+      `<th class="num">Sessions</th><th class="num">Docs</th><th>Last activity</th></tr></thead><tbody>` +
+      list
+        .map((p) => {
+          const days = [p.key, ...p.older].map((k) => series.get(k) ?? empty).reduce((a, b) => a.map((n, i) => n + b[i]!));
+          const recent = days.reduce((a, b) => a + b, 0);
+          return (
+            `<tr data-filter-text="${escapeHtml(`${p.name} ${p.key} ${p.older.join(' ')} ${p.summary ?? ''}`.toLowerCase())}">` +
+            `<td class="name"><a href="/projects/${escapeHtml(encodeURIComponent(p.key))}" title="${escapeHtml(p.key)}">${escapeHtml(p.name)}</a>` +
+            (stale.has(p.key) ? ` <span class="flag warn">page out of date</span>` : '') +
+            `<span class="sub">${p.summary === null ? 'No summary yet' : escapeHtml(p.summary)}</span></td>` +
+            `<td class="spark-col">${bars(days, { width: 98, height: 22, label: `${recent} session${recent === 1 ? '' : 's'} active in the last ${SPARK_DAYS} days` })}</td>` +
+            `<td class="num" data-label="Sessions">${p.session_count}</td>` +
+            `<td class="num" data-label="Docs">${p.doc_count}</td>` +
+            `<td data-label="Last activity">${p.last_activity_at === null ? '' : timeTag(p.last_activity_at, 'ago')}</td></tr>`
+          );
+        })
+        .join('') +
+      `</tbody></table></div>`;
+  // Scratch folders fold away: nobody named them, and there can be as many as real projects.
+  const scratch = explore ? projects.filter((p) => isScratch(p.key)) : [];
+  const named = projects.filter((p) => !scratch.includes(p));
   const body =
     projects.length === 0
       ? `<p class="muted">No projects yet.</p>`
-      : `<div class="table-wrap"><table class="projects"><thead><tr><th>Project</th><th class="spark-col">Last ${SPARK_DAYS} days</th>` +
-        `<th class="num">Sessions</th><th class="num">Docs</th><th>Last activity</th></tr></thead><tbody>` +
-        projects
-          .map((p) => {
-            const days = series.get(p.key) ?? empty;
-            const recent = days.reduce((a, b) => a + b, 0);
-            return (
-              `<tr data-filter-text="${escapeHtml(`${p.name} ${p.key} ${p.summary ?? ''}`.toLowerCase())}">` +
-              `<td class="name"><a href="/projects/${escapeHtml(encodeURIComponent(p.key))}" title="${escapeHtml(p.key)}">${escapeHtml(p.name)}</a>` +
-              (stale.has(p.key) ? ` <span class="flag warn">page out of date</span>` : '') +
-              `<span class="sub">${p.summary === null ? 'No summary yet' : escapeHtml(p.summary)}</span></td>` +
-              `<td class="spark-col">${bars(days, { width: 98, height: 22, label: `${recent} session${recent === 1 ? '' : 's'} active in the last ${SPARK_DAYS} days` })}</td>` +
-              `<td class="num" data-label="Sessions">${p.session_count}</td>` +
-              `<td class="num" data-label="Docs">${p.doc_count}</td>` +
-              `<td data-label="Last activity">${p.last_activity_at === null ? '' : timeTag(p.last_activity_at, 'ago')}</td></tr>`
-            );
-          })
-          .join('') +
-        `</tbody></table></div><p class="muted filter-none" hidden>No project matches.</p>`;
+      : (named.length === 0 ? '' : table(named)) +
+        (scratch.length === 0
+          ? ''
+          : `<details class="fold scratch"><summary>${scratch.length} scratch folder${scratch.length === 1 ? '' : 's'}</summary>${table(scratch)}</details>`) +
+        `<p class="muted filter-none" hidden>No project matches.</p>`;
   const filter =
     projects.length === 0
       ? ''
       : `<div class="toolbar"><label class="sr" for="project-filter">Filter projects</label>` +
         `<input type="search" id="project-filter" class="jsonly" placeholder="Filter projects" data-filter-rows="table.projects" autocomplete="off">` +
-        `<span class="muted">Newest activity first</span></div>`;
+        `<span class="muted">Newest activity first</span>${explore ? '<a href="/graph">Graph</a><a href="/tags">Tags</a>' : ''}</div>`;
   return pageShell({
     title: 'Projects',
     active: 'projects',

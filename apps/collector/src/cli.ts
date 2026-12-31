@@ -11,7 +11,9 @@ import {
   autoOn,
   autoStatus,
   hookCommand,
+  lastDocsRun,
   runAutoChild,
+  runDocsTimer,
 } from './auto.js';
 import { antigravityInstalled, antigravityMcpRow, runClaudeCommand, summariesRow, type Mark } from './checks.js';
 import { ANTIGRAVITY_SKILLS, SLASH_COMMANDS } from './commands.js';
@@ -38,10 +40,20 @@ import { setupCase } from './setup.js';
 import { runResummarize } from './resummarize.js';
 import { NO_CHECKOUT } from './git-check.js';
 import type { CommandRunner } from './git-facts.js';
-import { applyOverrides, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
+import { applyOverrides, NOTES_PREFIX, projectMatches, realGit, resolveProjectKey, type GitRunner } from './project.js';
 import { buildLlm, listProjects, runSync, type ProjectRow, type SyncProgress, type SyncReport } from './sync.js';
 import { deleteRemote, exchangeDeviceCode, getStatus, requestConnectCode, sendHeartbeat, type Remote } from './upload.js';
-import { heartbeatOff, heartbeatOn, heartbeatScheduled, type ScheduleEnv, type ScheduleRunner } from './schedule.js';
+import {
+  DOCS_MINUTES,
+  docsTimerOff,
+  docsTimerOn,
+  docsTimerScheduled,
+  heartbeatOff,
+  heartbeatOn,
+  heartbeatScheduled,
+  type ScheduleEnv,
+  type ScheduleRunner,
+} from './schedule.js';
 
 export interface Io {
   home: string;
@@ -77,7 +89,7 @@ export interface Io {
   sleep?: (ms: number) => Promise<void>;
   /** The clock for the sync lock. Left out, the real time. Tests pass a fake. */
   now?: () => Date;
-  /** For the hourly heartbeat that `hub auto` sets up: the OS, and a runner for schtasks, launchctl or crontab. Tests pass fakes. */
+  /** For the timers that `hub auto` and `hub docs auto` set up: the OS, and a runner for schtasks, launchctl or crontab. Tests pass fakes. */
   platform?: NodeJS.Platform;
   runSchedule?: ScheduleRunner;
 }
@@ -125,7 +137,10 @@ Advanced:
   docs [list]                          list the folders of notes uploaded as documents
   docs add <folder> [--project P] [--as LABEL] [--exclude a,b]
                                        upload a folder's Markdown files with its tracked project
+                                       (--project notes:NAME files them under a project of their own;
+                                       a * in --exclude stands for any characters: "*-transcript.md")
   docs remove <label|folder>           stop uploading a folder (uploaded copies stay)
+  docs auto on | off | status          upload changed notes every ${DOCS_MINUTES} minutes, without writing summaries
   import gemini <file|folder> [--project P]
                                        take in a Google Takeout export of Gemini chats (MyActivity.json);
                                        they upload with the next hub sync, to local:gemini unless P is named`;
@@ -348,6 +363,13 @@ function importCase(io: Io, args: string[]): number {
 
 /** The project a folder of notes belongs to: the one named, or the git repo the folder is in. */
 function docsProject(io: Io, folder: string, named: string | undefined): string {
+  if (named?.startsWith(NOTES_PREFIX)) {
+    const name = named.slice(NOTES_PREFIX.length);
+    if (name.trim() !== name || name === '' || /[#/\\]/.test(name)) {
+      throw new Fail(`"${named}" cannot name a project: write a name after ${NOTES_PREFIX}, without #, / or \\.`);
+    }
+    return named;
+  }
   const cfg = loadConfig(io.hubDir);
   if (named !== undefined) {
     const keys = [...new Set([...listProjects(scanOpts(io)).map((r) => r.key), ...cfg.tracked])];
@@ -365,8 +387,37 @@ function docsProject(io: Io, folder: string, named: string | undefined): string 
   return applyOverrides(key, '', cfg);
 }
 
-function docsCase(io: Io, args: string[]): number {
+async function docsAutoCase(io: Io, sub: string | undefined): Promise<number> {
+  if (sub === 'on') {
+    if (loadConfig(io.hubDir).docs.length === 0) throw new Fail('No document folders yet. Add one first with: hub docs add <folder>');
+    const failed = startDocsTimer(io);
+    if (failed !== null) throw new Fail(`Couldn't set up the timed upload of notes: ${failed}`);
+    io.out(`Every ${DOCS_MINUTES} minutes, hub uploads the notes that changed in your document folders.`);
+    return 0;
+  }
+  if (sub === 'off') {
+    io.out(docsTimerOff(scheduleEnv(io)) ? 'Timed upload of notes is off.' : 'Timed upload of notes was not on.');
+    return 0;
+  }
+  if (sub === 'status') {
+    io.out(docsTimerScheduled(scheduleEnv(io)) ? `Timed upload of notes: every ${DOCS_MINUTES} minutes.` : 'Timed upload of notes: off.');
+    const last = lastDocsRun(io.hubDir);
+    io.out(last ? `Last run: ${last}` : 'No timed run yet.');
+    return 0;
+  }
+  // What the timer itself runs.
+  if (sub === 'run') {
+    await runDocsTimer({ ...scanOpts(io), fetchImpl: io.fetchImpl, ...(io.now ? { now: io.now } : {}) });
+    // A session that ended meanwhile found the lock taken and left its sync to whoever held it.
+    if (existsSync(join(io.hubDir, RERUN_FILE)) && !existsSync(join(io.hubDir, LOCK_FILE))) spawnAutoChild(io);
+    return 0;
+  }
+  throw new Fail('Usage: hub docs auto on | off | status');
+}
+
+async function docsCase(io: Io, args: string[]): Promise<number> {
   const [sub, ...rest] = args;
+  if (sub === 'auto') return docsAutoCase(io, rest[0]);
   if (sub === undefined || sub === 'list') {
     const { docs } = loadConfig(io.hubDir);
     if (docs.length === 0) io.out('No document folders. Add one with: hub docs add <folder>');
@@ -388,8 +439,10 @@ function docsCase(io: Io, args: string[]): number {
     if (label === '' || /[#/\\]/.test(label)) throw new Fail(`"${label}" cannot name a folder: leave out #, / and \\.`);
     const exclude = (values.exclude ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     const cfg = loadConfig(io.hubDir);
-    // Tracking uploads every session of the project, so adding notes must never switch it on.
-    if (!cfg.tracked.includes(project)) {
+    // Tracking uploads every session of the project, so adding notes must never switch it on. A project
+    // of notes has no sessions, so there it is safe.
+    const notesOnly = project.startsWith(NOTES_PREFIX);
+    if (!notesOnly && !cfg.tracked.includes(project)) {
       throw new Fail(`${project} is not tracked. Documents upload only with a tracked project, and tracking also uploads its sessions. Run \`hub track ${project}\` first if you want both.`);
     }
     if (cfg.docs.some((f) => f.path === path)) throw new Fail(`${path} is already added. Remove it first to change it.`);
@@ -400,6 +453,10 @@ function docsCase(io: Io, args: string[]): number {
       throw new Fail(`${project} already has a folder called "${label}". Choose another with --as.`);
     }
     cfg.docs.push({ project, path, label, exclude });
+    if (notesOnly) {
+      cfg.tracked = [...new Set([...cfg.tracked, project])];
+      cfg.declined = cfg.declined.filter((k) => k !== project);
+    }
     saveConfig(io.hubDir, cfg);
     io.out(`Added ${path} as "${label}" for ${project}. Its Markdown files upload with the next hub sync.`);
     return 0;
@@ -455,6 +512,16 @@ export function scheduleEnv(io: Io): ScheduleEnv {
 export function startHeartbeat(io: Io): string | null {
   try {
     heartbeatOn(scheduleEnv(io), io.execPath ?? process.execPath, bundleOf(io));
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+/** Sets up the timed upload of notes. Returns null when it is on, or what went wrong. */
+export function startDocsTimer(io: Io): string | null {
+  try {
+    docsTimerOn(scheduleEnv(io), io.execPath ?? process.execPath, bundleOf(io));
     return null;
   } catch (e) {
     return (e as Error).message;

@@ -81,6 +81,24 @@ describe('hub setup', () => {
     expect(out).toContain("! Couldn't set up the hourly heartbeat: Couldn't run crontab: spawnSync crontab ENOENT");
   });
 
+  it('points the notes timer at the hub just installed, only where it is on', async () => {
+    let crontab = '';
+    io.platform = 'linux';
+    io.runSchedule = (_cmd, args, input) => {
+      if (args[0] === '-l') return { status: 0, stdout: crontab };
+      crontab = input ?? '';
+      return { status: 0, stdout: '' };
+    };
+    await setup('--code', 'ABCD-EFGH');
+    expect(crontab).not.toContain('docs auto run');
+    crontab += "*/15 * * * * '/old/node' '/old/hub.mjs' docs auto run >/dev/null 2>&1 # context-hub docs\n";
+    out = [];
+    await setup();
+    expect(out).toContain('✓ Timed upload of notes on');
+    expect(crontab).toContain(`'/usr/bin/node' '${io.bundlePath}' docs auto run`);
+    expect(crontab).not.toContain('/old/');
+  });
+
   it('a run without a code, then one with a code, still counts as the first install and turns auto sync on', async () => {
     expect(await setup()).toBe(0);
     expect(out).toContain('! Not connected yet. Paste the line from Computers → Add a computer, or run: hub login');

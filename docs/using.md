@@ -163,6 +163,43 @@ hub when its file is deleted or renamed. A missing folder removes nothing.
 The id is `doc:<project>#<label>/<path>`, the same on every computer, so the
 same notes synced from two machines stay one document.
 
+A `*` in `--exclude` stands for any run of characters, so
+`--exclude "*-transcript.md"` leaves out every file whose name ends that way.
+Keep the quotes, or your shell may expand the `*` itself.
+
+Notes that belong to no repo, such as meeting notes, can have a project of
+their own: name it `notes:<name>`. It holds only notes. No session is ever filed
+under such a name, so it is tracked for you.
+
+#### Upload notes on a timer
+
+```bash
+hub docs auto on        # upload changed notes every 15 minutes
+hub docs auto status    # is it on, and what did the last run do
+hub docs auto off
+```
+
+This uploads your document folders and nothing else: it reads no sessions,
+writes no summaries, and contacts the hub only when a note changed. It is off
+until you turn it on, and separate from `hub auto`. It uses the same scheduler
+as the [heartbeat](#sync-automatically-claude-code--antigravity) and logs to
+`~/.context-hub/docs-auto.log`. On a Windows laptop, Task Scheduler runs it
+only while plugged in.
+
+For example, a meeting app that saves each note as a Markdown file, with the
+full transcript beside it in `<note>-transcript.md`:
+
+```bash
+hub docs add <folder> --project notes:meetings --as mac --exclude "*-transcript.md"
+hub docs auto on
+```
+
+On a second computer use another label (`--as pc`), so two notes with the same
+name stay two documents. If the app writes the transcript into the note itself,
+`--exclude` cannot take it out, so look at one saved file first. Before anything
+goes up, `hub sync --dry-run --project notes:meetings` counts the documents that
+would.
+
 Documents are not summarised. Assistants see them listed in `get_project`,
 find them with `search` (source `doc`), and read them whole with
 `get_session`. Secrets and personal data are stripped exactly as for sessions.
@@ -326,6 +363,19 @@ the browser stays signed in for 30 days.
 | **Projects** | Every project and its summary, with a search box; open one for its full briefing, recent sessions and notes, and its documents. |
 | **Computers** | The computers that upload, with when each last synced and was last heard from, and **Add a computer**. A computer can be marked **away** (its pages wait quietly) or **retired** (its pages fold into one line); the mark clears by itself at its next sync. |
 | **Access** | Every way in: Claude apps, tokens and browsers, each with a **Disconnect** that asks once and says what breaks. **New sign-in code** and **Add a computer** make one-time codes, and **Connect a Claude app** shows the address to add in claude.ai. |
+
+With `EXPLORE=on`, every page has a search box, so you can look things up without an assistant:
+
+- **Search** covers sessions, notes and documents, with filters for project, type and date. A word of three letters or more also matches the start of a longer one, words in double quotes match only as written, and results that hold some of the words follow the ones that hold them all. With no words it lists everything, newest first.
+- **A session** opens with its decisions, what was open at its end, and the conversation, tool calls folded. Each decision links to the message behind it. A note or document opens as one text.
+- **A project** opens with where it stands now, then what is open, past decisions, and its sessions and documents. Every decision its sessions recorded is listed too, each with a link to the message behind it.
+- **Older names**, at the bottom of a project's page, shows a project that was once stored under another name together with this one: one line in the list, one page, one search filter. Nothing stored moves, **Separate** undoes it, and assistants still see both names.
+- **Tags** are read from the summaries of sessions and notes by rules, without a model: tools and services by name, tickets (`APP-123`), pull requests, and the files and links a summary lists. Each opens a page with its projects and sessions, and filters a search. A session shows the sessions that share the rarest of its tags, and a project the projects that use the same tools. On a tag's page you can rename it, merge it with another or remove it; **Tags**, on the Projects page, lists them all and takes tools of your own. A pull request written only as a number counts for the project the session is in.
+- **Home** is where the hub opens: a larger search box, then your projects by newest activity, beside **Loose ends**, which are the open items in each project's briefing. **All loose ends** lists them for every project, the one untouched for longest first. The Feed, with notifications, computers, model spend and the hub's status, moves to **Sync**; Home only shows a line when there is a problem.
+- **Graph**, on the Projects page, draws the projects as dots and the tags that link them. Pick a dot to see what it links to and, for a project, its latest decisions; drag to move around, scroll or pinch to zoom. A tag gets a dot when it links at least two projects, and none when more than a quarter of all projects have it. Scratch folders are never drawn. Under **Work projects**, tick the ones that are work: **Hide work** then leaves them off the graph, for when others can see your screen. The other pages still show them. A small graph sits beside search results and on a project's page.
+- **Scratch folders** fold into one line under the project list.
+
+What you search for and open here is not written to the activity log.
 
 With `LANDING=on`, a **Waitlist** page (from the Feed's side panel) lists who joined, and signed-out visitors see the landing page and a `/privacy` page.
 

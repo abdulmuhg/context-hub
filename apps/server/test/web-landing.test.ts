@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDb, type Db } from '../src/db.js';
 import { createConnectCode } from '../src/oauth/store.js';
 import { CSP } from '../src/web/html.js';
-import { parseLanding, type WebConfig } from '../src/web/routes.js';
+import { parseSwitch, type WebConfig } from '../src/web/routes.js';
 import { countWaitlist, listWaitlist, WAITLIST_MAX } from '../src/waitlist.js';
 import { startServer } from './helpers.js';
 
@@ -102,12 +102,12 @@ describe('the landing page', () => {
     expect(off).toContain('hub connect');
   });
 
-  it('parseLanding accepts on and off and refuses anything else', () => {
-    expect(parseLanding(undefined)).toBe(false);
-    expect(parseLanding('')).toBe(false);
-    expect(parseLanding('off')).toBe(false);
-    expect(parseLanding('on')).toBe(true);
-    expect(() => parseLanding('yes')).toThrow(/LANDING must be on or off/);
+  it('an on/off setting accepts on and off and refuses anything else', () => {
+    expect(parseSwitch('LANDING', undefined)).toBe(false);
+    expect(parseSwitch('LANDING', '')).toBe(false);
+    expect(parseSwitch('LANDING', 'off')).toBe(false);
+    expect(parseSwitch('LANDING', 'on')).toBe(true);
+    expect(() => parseSwitch('LANDING', 'yes')).toThrow(/LANDING must be on or off/);
   });
 });
 
