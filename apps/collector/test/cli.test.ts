@@ -769,6 +769,36 @@ describe('hub docs', () => {
     expect(err.join('\n')).toMatch(/already has a folder called "kb"/);
   });
 
+  it('files notes under a project of their own, which it starts tracking', async () => {
+    io.git = () => null;
+    saveConfig(io.hubDir, { ...loadConfig(io.hubDir), declined: ['notes:meetings'] });
+    expect(await run(['docs', 'add', tempDir(), '--project', 'notes:meetings', '--as', 'mac'], io)).toBe(0);
+    expect(await run(['docs', 'add', tempDir(), '--project', 'notes:meetings', '--as', 'phone'], io)).toBe(0);
+    expect(loadConfig(io.hubDir)).toMatchObject({ tracked: [KEY, 'notes:meetings'], declined: [] });
+    expect(loadConfig(io.hubDir).docs.map((f) => [f.project, f.label])).toEqual([['notes:meetings', 'mac'], ['notes:meetings', 'phone']]);
+  });
+
+  it('keeps a session from a folder of the same name out of a project of notes', async () => {
+    io.git = () => null;
+    writeJsonl(join(io.home, '.claude', 'projects', 'p', `${S1}.jsonl`), [
+      { type: 'user', sessionId: S1, cwd: '/work/meetings', timestamp: '2026-10-01T10:00:00.000Z', message: { role: 'user', content: 'private' } },
+    ]);
+    await run(['init', '--url', 'https://hub.example.com', '--token', 'tok'], io);
+    const folder = tempDir();
+    writeFileSync(join(folder, 'standup.md'), '# Standup');
+    await run(['docs', 'add', folder, '--project', 'notes:meetings', '--as', 'mac'], io);
+    expect(await run(['sync'], io)).toBe(0);
+    expect(requests.filter((r) => r.method === 'PUT').map((r) => decodeURIComponent(r.url))).toEqual([
+      'https://hub.example.com/api/sessions/doc/notes:meetings#mac/standup.md',
+    ]);
+  });
+
+  it.each(['notes:', 'notes:a/b', 'notes:a#b', 'notes: a'])('refuses %j as a project of notes', async (name) => {
+    expect(await run(['docs', 'add', tempDir(), '--project', name], io)).toBe(1);
+    expect(err.join('\n')).toMatch(/cannot name a project/);
+    expect(loadConfig(io.hubDir).tracked).toEqual([KEY]);
+  });
+
   it('lists and removes folders, leaving uploaded copies alone', async () => {
     const folder = tempDir();
     await run(['docs', 'add', folder, '--as', 'kb'], io);
@@ -785,6 +815,104 @@ describe('hub docs', () => {
     answers = ['yes'];
     expect(await run(['forget', '--session', `doc:${KEY}#kb/INDEX.md`], io)).toBe(0);
     expect(requests.at(-1)).toEqual({ method: 'DELETE', url: `https://hub.example.com/api/sessions/doc/${encodeURIComponent(`${KEY}#kb/INDEX.md`)}` });
+  });
+});
+
+describe('hub docs auto', () => {
+  let crontab: string;
+  let folder: string;
+
+  beforeEach(async () => {
+    crontab = '5 4 * * * backup\n';
+    io.platform = 'linux';
+    io.execPath = '/usr/bin/node';
+    io.bundlePath = '/opt/hub.mjs';
+    io.runSchedule = (_cmd, args, input) => {
+      if (args[0] === '-l') return { status: 0, stdout: crontab };
+      crontab = input ?? '';
+      return { status: 0, stdout: '' };
+    };
+    folder = tempDir();
+    writeFileSync(join(folder, 'standup.md'), '# Standup');
+    await run(['init', '--url', 'https://hub.example.com', '--token', 'tok'], io);
+  });
+  const addNotes = () => run(['docs', 'add', folder, '--project', 'notes:meetings', '--as', 'mac'], io);
+
+  it('turns the timer on and off without touching the heartbeat', async () => {
+    await addNotes();
+    await run(['auto', 'on'], io);
+    const before = crontab;
+    expect(await run(['docs', 'auto', 'on'], io)).toBe(0);
+    expect(crontab).toBe(`${before}*/15 * * * * '/usr/bin/node' '/opt/hub.mjs' docs auto run >/dev/null 2>&1 # context-hub docs\n`);
+    out = [];
+    await run(['docs', 'auto', 'status'], io);
+    expect(out).toEqual(['Timed upload of notes: every 15 minutes.', 'No timed run yet.']);
+    await run(['docs', 'auto', 'off'], io);
+    expect(crontab).toBe(before);
+    out = [];
+    await run(['docs', 'auto', 'status'], io);
+    expect(out[0]).toBe('Timed upload of notes: off.');
+  });
+
+  it('asks for a folder first', async () => {
+    expect(await run(['docs', 'auto', 'on'], io)).toBe(1);
+    expect(err.join('\n')).toMatch(/hub docs add/);
+    expect(crontab).toBe('5 4 * * * backup\n');
+  });
+
+  it('says why when the timer cannot be set up', async () => {
+    await addNotes();
+    io.runSchedule = () => ({ status: null, stdout: '', error: new Error('spawnSync crontab ENOENT') });
+    expect(await run(['docs', 'auto', 'on'], io)).toBe(1);
+    expect(err.join('\n')).toMatch(/Couldn't set up the timed upload of notes: .*ENOENT/);
+  });
+
+  it('a timed run uploads the notes and status shows what it did', async () => {
+    await addNotes();
+    requests = [];
+    io.now = () => new Date('2026-10-10T00:00:00.000Z');
+    expect(await run(['docs', 'auto', 'run'], io)).toBe(0);
+    expect(requests.map((r) => r.method)).toEqual(['PUT']);
+    expect(existsSync(join(io.hubDir, LOCK_FILE))).toBe(false);
+    await run(['docs', 'auto', 'status'], io);
+    expect(out.at(-1)).toBe('Last run: 2026-10-10T00:00:00.000Z ok 1 uploaded, 0 unchanged, 0 removed');
+  });
+
+  it('a timed run that fails says why in status, and the next one sends the note', async () => {
+    await addNotes();
+    const working = io.fetchImpl;
+    io.fetchImpl = async () => Promise.reject(new Error('offline'));
+    expect(await run(['docs', 'auto', 'run'], io)).toBe(0);
+    await run(['docs', 'auto', 'status'], io);
+    expect(out.at(-1)).toMatch(/^Last run: \S+ error 0 uploaded, 0 unchanged, 0 removed, 1 errors: ./);
+    io.fetchImpl = working;
+    requests = [];
+    await run(['docs', 'auto', 'run'], io);
+    expect(requests.map((r) => r.method)).toEqual(['PUT']);
+  });
+
+  it('a timed run leaves the notes to the next one while another sync works', async () => {
+    await addNotes();
+    requests = [];
+    writeFileSync(join(io.hubDir, LOCK_FILE), JSON.stringify({ token: 'other', at: new Date().toISOString() }));
+    await run(['docs', 'auto', 'run'], io);
+    expect(requests).toEqual([]);
+    await run(['docs', 'auto', 'status'], io);
+    expect(out.at(-1)).toMatch(/skipped, another sync was running$/);
+  });
+
+  it('starts the sync of a session that ended during a timed run', async () => {
+    await addNotes();
+    const started: string[][] = [];
+    io.spawn = ((_cmd: string, args: string[]) => {
+      started.push(args);
+      return { on: () => {}, unref: () => {} };
+    }) as unknown as NonNullable<Io['spawn']>;
+    await run(['docs', 'auto', 'run'], io);
+    expect(started).toEqual([]);
+    writeFileSync(join(io.hubDir, RERUN_FILE), '');
+    await run(['docs', 'auto', 'run'], io);
+    expect(started).toEqual([['/opt/hub.mjs', 'sync', '--auto-child']]);
   });
 });
 

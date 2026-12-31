@@ -24,6 +24,18 @@ describe('discoverDocs', () => {
     expect(errors).toEqual([]);
   });
 
+  it('leaves out names that match a pattern, at any depth, and takes every other sign as it is written', () => {
+    const dir = tempDir();
+    writeRaw(join(dir, 'standup.md'), '# Standup');
+    writeRaw(join(dir, 'standup-transcript.md'), 'word for word');
+    writeRaw(join(dir, 'work', 'planning-transcript.md'), 'word for word');
+    writeRaw(join(dir, 'work', 'about-transcripts.md'), '# About transcripts');
+    writeRaw(join(dir, 'work', 'v1x2.md'), '# Not v1.2');
+    writeRaw(join(dir, 'work', 'v1.2.md'), '# v1.2');
+    const names = discoverDocs([folderAt(dir, ['*-transcript.md', 'v1.2.md'])], []).map((f) => f.id.split('/').pop());
+    expect(names.sort()).toEqual(['about-transcripts.md', 'standup.md', 'v1x2.md']);
+  });
+
   // Windows lets only administrators and Developer Mode create links.
   it.skipIf(process.platform === 'win32')('follows a link to a file but not to a folder', () => {
     const dir = tempDir();

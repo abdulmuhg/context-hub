@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
+import { escapeRegex } from '@context-hub/core';
 import { emptyRaw, isFileEntry, pushText, sessionFile, type RawSession, type SessionFile } from './adapters/types.js';
 import type { DocFolder } from './config.js';
 
@@ -11,12 +12,18 @@ export function docId(folder: DocFolder, file: string): string {
   return `${folder.project}#${folder.label}/${relative(folder.path, file).split(sep).join('/')}`;
 }
 
-function walk(dir: string, exclude: readonly string[], out: string[]): void {
+/** Tests a file or folder name against the names to leave out, where `*` stands for any run of characters. */
+function nameFilter(names: readonly string[]): (name: string) => boolean {
+  const patterns = names.map((n) => new RegExp(`^${n.split('*').map(escapeRegex).join('.*')}$`, 's'));
+  return (name) => patterns.some((p) => p.test(name));
+}
+
+function walk(dir: string, excluded: (name: string) => boolean, out: string[]): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.') || exclude.includes(entry.name)) continue;
+    if (entry.name.startsWith('.') || excluded(entry.name)) continue;
     const p = join(dir, entry.name);
     // Linked folders are not followed, so a link cannot loop back on itself.
-    if (entry.isDirectory()) walk(p, exclude, out);
+    if (entry.isDirectory()) walk(p, excluded, out);
     else if (entry.name.toLowerCase().endsWith('.md') && isFileEntry(dir, entry)) out.push(p);
   }
 }
@@ -30,7 +37,7 @@ export function discoverDocs(folders: readonly DocFolder[], errors: string[]): S
       continue;
     }
     const paths: string[] = [];
-    walk(folder.path, folder.exclude, paths);
+    walk(folder.path, nameFilter(folder.exclude), paths);
     for (const p of paths) out.push({ ...sessionFile('doc', p, docId(folder, p), null), project_key: folder.project });
   }
   return out;

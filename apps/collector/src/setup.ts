@@ -12,11 +12,12 @@ import {
   repointHook,
 } from './auto.js';
 import { antigravityInstalled, printRows, runClaudeCommand, summariesRow, type Row } from './checks.js';
-import { connectWithCode, mainSessions, newProjects, plural, scanOpts, startHeartbeat, type Io } from './cli.js';
+import { connectWithCode, mainSessions, newProjects, plural, scanOpts, scheduleEnv, startDocsTimer, startHeartbeat, type Io } from './cli.js';
 import { ANTIGRAVITY_SKILLS, SLASH_COMMANDS } from './commands.js';
 import { loadConfig, loadToken, saveConfig } from './config.js';
 import { Fail, friendlyMessage } from './errors.js';
 import { listProjects, type ProjectRow } from './sync.js';
+import { docsTimerScheduled } from './schedule.js';
 import { getStatus } from './upload.js';
 import { HUB_VERSION } from './version.js';
 
@@ -172,6 +173,11 @@ export async function setupCase(io: Io, args: string[], sync: Sync): Promise<num
     if (autoIsOn) {
       const failed = startHeartbeat(io);
       rows.push(failed === null ? ['✓', 'Heartbeat on (tells the hub every hour that this computer is on)'] : ['!', `Couldn't set up the hourly heartbeat: ${failed}`]);
+    }
+    // Only where the owner turned it on: point it at the bundle just installed.
+    if (docsTimerScheduled(scheduleEnv(io))) {
+      const failed = startDocsTimer(io);
+      rows.push(failed === null ? ['✓', 'Timed upload of notes on'] : ['!', `Couldn't renew the timed upload of notes: ${failed}`]);
     }
   }
 

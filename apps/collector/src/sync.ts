@@ -49,6 +49,11 @@ export interface SyncOptions {
    * Tests pass a fake.
    */
   llm?: Llm | null;
+  /**
+   * Only uploads the folders of notes: no session is read, no summary or page is written, and the hub is
+   * contacted only when a note changed. The run is not reported, so the hub's "last sync" stays about sessions.
+   */
+  docsOnly?: boolean;
   /** Lifts the cap on summaries written in this run. */
   all?: boolean;
   /** Called before each session or document that has to be read and possibly uploaded. */
@@ -112,13 +117,13 @@ interface Scan {
 }
 
 /** Discovers every session file and works out its project key, parsing as little as possible. */
-function scan(opts: Pick<SyncOptions, 'home' | 'hubDir' | 'adapters' | 'git' | 'exists'>): Scan {
+function scan(opts: Pick<SyncOptions, 'home' | 'hubDir' | 'adapters' | 'git' | 'exists' | 'docsOnly'>): Scan {
   const cfg = loadConfig(opts.hubDir);
   const entries = loadPersonal(opts.hubDir);
   const state = loadState(opts.hubDir);
   const fingerprint = settingsFingerprint(cfg, entries);
   const force = state.fingerprint !== fingerprint;
-  const adapters = opts.adapters ?? ALL_ADAPTERS;
+  const adapters = opts.docsOnly ? [] : (opts.adapters ?? ALL_ADAPTERS);
   const deps = { git: opts.git ?? realGit, exists: opts.exists ?? existsSync };
   const errors: string[] = [];
 
@@ -131,7 +136,7 @@ function scan(opts: Pick<SyncOptions, 'home' | 'hubDir' | 'adapters' | 'git' | '
     }
   }
   files.push(...discoverDocs(cfg.docs, errors));
-  files.push(...discoverGemini(opts.hubDir, errors));
+  if (!opts.docsOnly) files.push(...discoverGemini(opts.hubDir, errors));
   files.sort((a, b) => Number(a.parent !== null) - Number(b.parent !== null)); // main sessions first
 
   const bySource = new Map(adapters.map((a) => [a.source, a]));
@@ -292,7 +297,7 @@ export async function runSync(opts: SyncOptions): Promise<SyncReport> {
     }
     remote = { url: s.cfg.server_url, token, fetchImpl: opts.fetchImpl, ...(opts.trigger ? { trigger: opts.trigger } : {}) };
   }
-  const llm: Llm | null = dryRun ? null : opts.llm !== undefined ? opts.llm : buildLlm(s.cfg, opts.home);
+  const llm: Llm | null = dryRun || opts.docsOnly ? null : opts.llm !== undefined ? opts.llm : buildLlm(s.cfg, opts.home);
   const budget = newBudget(opts.all);
 
   // Remember where each project is checked out, for the git check. Only a repo that resolves to the
@@ -427,7 +432,7 @@ export async function runSync(opts: SyncOptions): Promise<SyncReport> {
 
   // Ask the hub what it needs from this computer.
   let status: HubStatus | null = null;
-  if (!dryRun && !stopped) {
+  if (!dryRun && !stopped && !opts.docsOnly) {
     try {
       status = await getStatus(remote!);
     } catch {
@@ -548,7 +553,7 @@ export async function runSync(opts: SyncOptions): Promise<SyncReport> {
   // State pages come last, once this run's summaries are on the hub.
   /** Set once the pages step ran over every tracked project, so the hub may replace what it last heard from this computer. */
   let pagesChecked = false;
-  if (remote && !stopped && !opts.session) {
+  if (remote && !stopped && !opts.session && !opts.docsOnly) {
     const selected = s.cfg.tracked.filter((key) => !opts.project || projectMatches(opts.project, key));
     let needed: string[] | null = null;
     try {
@@ -615,7 +620,8 @@ export async function runSync(opts: SyncOptions): Promise<SyncReport> {
     report.deleted.push(gone.ref);
   }
 
-  if (!dryRun) {
+  if (opts.docsOnly && !dryRun) saveState(opts.hubDir, s.state);
+  else if (!dryRun) {
     // Keep forcing a full pass until one finishes cleanly.
     if (!opts.project && !opts.session && report.errors.length === 0) s.state.fingerprint = s.fingerprint;
     if (report.waiting.count > 0) s.state.last_waiting = { ...report.waiting, at: now().toISOString() };
